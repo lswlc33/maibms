@@ -72,6 +72,7 @@ import io.github.lswlc33.maibms.data.fmtDurationSec
 import io.github.lswlc33.maibms.data.fmtRemainingMin
 import io.github.lswlc33.maibms.protocol.WriteAccess
 import io.github.lswlc33.maibms.ui.BmsColors
+import io.github.suqi8.coui.kmp.basic.Card as CouiCard
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
@@ -125,19 +126,18 @@ fun SectionCard(
     modifier: Modifier = Modifier,
     /** 四边统一的内距；条目少的稀疏页面可以整体调大，但不要只调某一个方向 */
     padding: Dp = CardPadding,
-    /** 整卡点击（如中继信息卡点一下收起）；点击层在 clip/background **之后**，水波纹才跟着圆角走 */
+    /** 整卡点击（如中继信息卡点一下收起）；点击层在 COUI Card 之上承载 */
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
+    CouiCard(
         modifier = modifier
             .fillMaxWidth()
-            .clip(CardShape)
-            // 无描边扁平卡：靠底色与页面背景的明度差分块（截图风格）
-            .background(MaterialTheme.colorScheme.surface)
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(padding)
-    ) { content() }
+            // COUI Card 提供 COUI 17 的统一卡面、圆角与材质；保留整卡点击语义。
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+    ) {
+        Column(Modifier.padding(padding)) { content() }
+    }
 }
 
 @Composable
