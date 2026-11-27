@@ -22,6 +22,56 @@ import io.github.lswlc33.maibms.data.hasReading
 import io.github.lswlc33.maibms.data.POLL_INTERVAL_PRESETS_MS
 import io.github.lswlc33.maibms.data.UI_SCALE_PRESETS
 import kotlinx.coroutines.launch
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CardListGroupScope
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+
+@Composable
+private fun SettingsCouiSection(
+    title: String? = null,
+    tail: String? = null,
+    content: CardListGroupScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
+        if (title != null) SectionHeader(title, tail)
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            CardListGroup(content = content)
+        }
+    }
+}
+
+private fun CardListGroupScope.settingsBasic(
+    key: String,
+    title: String,
+    summary: String? = null,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    endActions: @Composable RowScope.() -> Unit = {},
+) {
+    item(key = key) {
+        BasicComponent(
+            title = title,
+            summary = summary,
+            enabled = enabled,
+            onClick = onClick,
+            endActions = endActions,
+        )
+    }
+}
+
+private fun CardListGroupScope.settingsArrow(
+    key: String,
+    title: String,
+    summary: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    item(key = key) {
+        ArrowPreference(title = title, summary = summary, enabled = enabled, onClick = onClick)
+    }
+}
 
 /* ---------- S10 设置主页（外观/连接/关于 的设置项平铺在本页，不再进二级页） ---------- */
 
@@ -227,26 +277,26 @@ fun SettingsHomeScreen(
                 )
             }
         }
-        SectionCard {
-            SettingRow(
+        SettingsCouiSection {
+            settingsArrow(
+                key = "snapshots",
                 title = "快照",
-                inlineValue = if (io.github.lswlc33.maibms.data.Bms.repository.previewActive.value) "预览中" else {
+                summary = if (io.github.lswlc33.maibms.data.Bms.repository.previewActive.value) "预览中" else {
                     val n = io.github.lswlc33.maibms.data.AppStore.snapshotIds().size
                     if (n > 0) "$n 张" else null
                 },
-                trailing = { Chevron() },
                 onClick = { onOpen(Route.Snapshots) },
             )
             // 权限与密码是蚂蚁保护板专有（多级密码校验，0x23）——电量计没有这套机制，不显示入口
             if (caps.permission && !readOnlyBoard) {
-                SettingRow(
+                settingsArrow(
+                    key = "password",
                     title = "权限与密码",
-                    inlineValue = if (saved.isEmpty()) "未设置" else "已记住 " + saved.keys.sorted().joinToString("/") + " 级",
-                    trailing = { Chevron() },
+                    summary = if (saved.isEmpty()) "未设置" else "已记住 " + saved.keys.sorted().joinToString("/") + " 级",
                     onClick = { onOpen(Route.Password) },
                 )
             }
-            SettingRow(title = "开发者", trailing = { Chevron() }, onClick = { onOpen(Route.Developer) })
+            settingsArrow(key = "developer", title = "开发者", onClick = { onOpen(Route.Developer) })
         }
         // 设备日志（0x13/0x15 历史事件与保护计数）只有真实连接的蚂蚁保护板才有；
         // 电量计无此数据，未连接/演示模式读了也是空——入口随之隐藏
