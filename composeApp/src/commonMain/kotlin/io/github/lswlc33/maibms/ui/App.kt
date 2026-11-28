@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -40,8 +39,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import io.github.lswlc33.maibms.data.MockBms
+import io.github.suqi8.coui.kmp.basic.Button as CouiButton
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarDefaults
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarItem
+import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
+import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
+import io.github.suqi8.coui.kmp.basic.Icon as CouiIcon
+import io.github.suqi8.coui.kmp.basic.IconButton as CouiIconButton
+import io.github.suqi8.coui.kmp.basic.Scaffold as CouiScaffold
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 
 /* ---------- 简易导航：三底栏 + push 栈 ---------- */
 
@@ -100,6 +119,7 @@ fun App(
     deepLink: Route? = null,
     deepDialog: DialogKind? = null,
     forceDark: Boolean? = null,
+    onRoutePresented: ((Route) -> Unit)? = null,
 ) {
     // 兜底启动数据管线：Android 那边已经在 MaibmsApp.onCreate 里启动过了（与界面首帧并行，
     // 不再是"等组合完才开始连"）；这里保证桌面端与离屏截图工具也能挂上收集器。
@@ -145,6 +165,7 @@ fun App(
         }
         BmsTheme(darkTheme = dark) {
             val route = backStack.lastOrNull() ?: currentTab.value
+            if (onRoutePresented != null) SideEffect { onRoutePresented(route) }
             val isRoot = backStack.isEmpty()
             // 页面内的异步动作（写参数/控制命令）与弹窗共用一个 scope
             val scope = rememberCoroutineScope()
@@ -186,7 +207,8 @@ fun App(
             // 底栏在三个主标签（含仪表盘变体状态）显示
             val isTabRoot = backStack.isEmpty() && route.isTabRoot()
 
-            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            CouiScaffold(Modifier.fillMaxSize()) { _ ->
+                Surface(color = COUITheme.colorScheme.backgroundWithCard, modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
             // 横屏表盘（仪表视图）不显示底栏，表盘自己的底条取而代之。
             // 判据是宽高比（不是绝对宽度），见 ClusterMode：正方形屏/大竖屏不进表盘，
@@ -206,12 +228,14 @@ fun App(
                     else -> currentTab.value = Route.Dashboard
                 }
             }
-            // 有底栏时，滚动内容末尾要留出底栏 + 系统导航栏的高度，否则最后一行被压在底栏下
-            val navBarPad = if (isTabRoot && !onCluster) BottomNavHeight else 20.dp
+            // 缩短三根页的可滚动视口，而非只在列表末尾加空白；滚动途中也不会被底栏截断。
+            val navClearance = if (isTabRoot && !onCluster) BottomNavHeight else 0.dp
+            val navBarPad = if (isTabRoot && !onCluster) BottomNavHeight + 16.dp else 20.dp
             // 非表盘态给内容限宽并居中：平板/横屏手机上不再把手机布局拉成"宽扁脸"
             // （卡片铺满 900dp 时标签与取值被推到屏幕两端、单行卡片拉满全宽）。表盘态铺满整屏
             val contentModifier = if (onCluster) Modifier.fillMaxSize()
                 else Modifier.fillMaxHeight().widthIn(max = ContentMaxWidth).align(Alignment.TopCenter)
+                    .padding(bottom = navClearance)
                     // 窗口过渡：压栈/出栈横向滑动，底栏标签之间按左右顺序横移 + 淡入淡出
                     AnimatedContent(
                         modifier = contentModifier,
@@ -335,8 +359,7 @@ fun App(
                         )
                     }
                 }
-            }
-
+                }
             dialog.value?.let { d ->
                 when (d) {
                     DialogKind.Scan -> ScanDialog(
@@ -381,6 +404,7 @@ fun App(
                     DialogKind.PermLevels -> PermLevelsDialog(onDismiss = { dialog.value = null })
                 }
             }
+            }
         }
     }
 }
@@ -389,9 +413,10 @@ private fun androidx.compose.runtime.snapshots.SnapshotStateList<Route>.pop() {
     if (isNotEmpty()) removeAt(lastIndex)
 }
 
-/** 底栏占位高度：悬浮条 64dp + 底部外边距 10dp + 系统导航条 + 与内容之间 8dp 气口 */
+/** 给 COUI 悬浮栏本体、垂直外边距和系统导航条留空间。 */
 val BottomNavHeight: Dp
-    @Composable get() = 82.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    @Composable get() = FloatingNavigationBarDefaults.Height + FloatingNavigationBarDefaults.VerticalOutSidePadding * 2 +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 /**
  * 非表盘态的内容最大宽度：手机列布局是按 ~400dp 宽设计的，平板/横屏手机上铺满整屏会被拉扁。
@@ -411,49 +436,22 @@ fun BottomNav(
     /** 电量计模式隐藏"配置"标签 */
     showConfig: Boolean = true,
 ) {
-    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 底栏要和卡片分得开：深色下用比卡面亮一档的灰，浅色下靠加强投影，否则白条压白卡会糊在一起
-    val barColor = if (isDarkScheme()) MaterialTheme.colorScheme.surfaceContainerHighest
-                   else MaterialTheme.colorScheme.surface
-    Row(
+    FloatingNavigationBar(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 28.dp, end = 28.dp, bottom = inset + 10.dp)
-            .shadow(16.dp, RoundedCornerShape(28.dp))
-            .clip(RoundedCornerShape(28.dp))
-            .background(barColor)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
-            .height(64.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp),
     ) {
         listOfNotNull(
             Triple(Route.Dashboard, "麻衣 BMS", BmsIcons.Gauge),
             Triple(Route.Config, "配置", BmsIcons.Tune).takeIf { showConfig },
             Triple(Route.Settings, "设置", BmsIcons.Gear),
-        ).forEach { (r, label, icon) ->
-            val selected = current::class == r::class
-            val tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-            // 整块底栏不响应点击高亮：只有图标药丸自己随选中态变色，点按不再泛起水波纹
-            val noRipple = remember { MutableInteractionSource() }
-            Column(
-                Modifier.weight(1f).fillMaxHeight()
-                    .clickable(interactionSource = noRipple, indication = null) { onSelect(r) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    Modifier.width(44.dp).height(22.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
-                        ),
-                    contentAlignment = Alignment.Center
-                ) { Icon(icon, contentDescription = label, modifier = Modifier.size(17.dp), tint = tint) }
-                Text(
-                    label, fontSize = 10.sp, color = tint,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
+        ).forEach { (route, label, icon) ->
+            FloatingNavigationBarItem(
+                selected = current::class == route::class,
+                onClick = { onSelect(route) },
+                icon = icon,
+                label = label,
+            )
         }
     }
 }
@@ -472,53 +470,62 @@ fun ScreenScaffold(
     trailing: @Composable (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // 顶部只留状态栏安全区 + 4dp 呼吸位：固定 28dp 在无状态栏的窗口里纯属浪费
-        Spacer(Modifier.height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-            if (onBack != null) {
-                Box(Modifier.size(48.dp).clickable(onClick = onBack)
-                    .semantics { contentDescription = "返回" }, contentAlignment = Alignment.Center) {
-                    Text("‹", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-            Text(title, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-            if (trailing != null) {
-                Spacer(Modifier.weight(1f))
-                trailing()
-            }
-        }
-        if (subtitle != null) {
-            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp))
-        }
-        Spacer(Modifier.height(4.dp))
+    val background = COUITheme.colorScheme.backgroundWithCard
+    CouiScaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = background,
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            SmallTopAppBar(
+                title = title,
+                subtitle = subtitle.orEmpty(),
+                color = background,
+                navigationIcon = {
+                    if (onBack != null) {
+                        CouiIconButton(onClick = onBack) { CouiIcon(COUIIcons.Back, "返回") }
+                    }
+                },
+                actions = { trailing?.invoke() },
+            )
+        },
+    ) { innerPadding ->
         Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp)
-                .padding(top = 2.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(contentSpacing)
-        ) { content() }
+            Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp).padding(top = 4.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(contentSpacing),
+            content = content,
+        )
     }
 }
 
 /* ---------- 危险确认弹窗（S04） ---------- */
 
 @Composable
-private fun AppDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                    .clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface)
-                    .verticalScroll(rememberScrollState()).padding(18.dp),
-                content = content,
-            )
-        }
-    }
+internal fun AppDialog(
+    onDismiss: () -> Unit,
+    actions: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    OverlayDialog(
+        show = true,
+        onDismissRequest = onDismiss,
+        content = {
+            BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                        .padding(horizontal = 18.dp),
+                ) {
+                    // 键盘弹出时只压缩正文的滚动区，底部操作栏优先占位。
+                    Column(
+                        Modifier.fillMaxWidth().weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()).padding(top = 18.dp, bottom = 6.dp),
+                        content = content,
+                    )
+                    actions()
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -535,46 +542,53 @@ fun ControlConfirmDialog(cmd: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Un
     val modifying by MockBms.modifying.collectAsState()
     val allowed = link == io.github.lswlc33.maibms.transport.LinkState.Connected &&
             io.github.lswlc33.maibms.protocol.Perm.canWrite(level) && !modifying
-    AppDialog(onDismiss) {
-            Text(name + "？", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
-                color = if (dangerous) BmsColors.BadRed else MaterialTheme.colorScheme.onSurface)
-            Text(
-                when {
-                    link != io.github.lswlc33.maibms.transport.LinkState.Connected -> "设备未连接，请连接后再操作。"
-                    modifying -> "正在保存修改，请等待设备确认。"
-                    !io.github.lswlc33.maibms.protocol.Perm.canWrite(level) -> "当前权限不足，请先校验密码。"
-                    else -> "确认后向设备发送控制命令，请阅读下方提示。"
-                },
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
-            )
-            warning?.let {
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = .55f)).padding(10.dp)
-                ) {
-                    Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-            if (typed) {
-                OutlinedTextField(
-                    value = input, onValueChange = { input = it },
-                    label = { Text("输入「确认」以执行") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("取消", color = MaterialTheme.colorScheme.primary) }
-                Spacer(Modifier.width(4.dp))
-                Button(
+    AppDialog(
+        onDismiss = onDismiss,
+        actions = {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("取消", onClick = onDismiss),
+                positive = if (dangerous) null else DialogButtonBarAction(
+                    "执行",
+                    enabled = confirmed && allowed,
+                    recommended = true,
+                    onClick = { onConfirm(cmd); onDismiss() },
+                ),
+                neutral = if (dangerous) DialogButtonBarAction(
+                    "执行",
                     enabled = confirmed && allowed,
                     onClick = { onConfirm(cmd); onDismiss() },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (dangerous) BmsColors.BadRed else MaterialTheme.colorScheme.primary
-                    )
-                ) { Text("执行") }
+                ) else null,
+            )
+        },
+    ) {
+        CouiText(name + "？", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
+            color = if (dangerous) BmsColors.BadRed else COUITheme.colorScheme.labelPrimary)
+        CouiText(
+            when {
+                link != io.github.lswlc33.maibms.transport.LinkState.Connected -> "设备未连接，请连接后再操作。"
+                modifying -> "正在保存修改，请等待设备确认。"
+                !io.github.lswlc33.maibms.protocol.Perm.canWrite(level) -> "当前权限不足，请先校验密码。"
+                else -> "确认后向设备发送控制命令，请阅读下方提示。"
+            },
+            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary,
+            modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
+        )
+        warning?.let {
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(COUITheme.colorScheme.errorTextBg.copy(alpha = .55f)).padding(10.dp)
+            ) {
+                CouiText(it, fontSize = 11.5.sp, color = COUITheme.colorScheme.labelPrimary)
             }
+            Spacer(Modifier.height(6.dp))
+        }
+        if (typed) {
+            CouiTextField(
+                value = input, onValueChange = { input = it },
+                label = "输入「确认」以执行", singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
     }
 }
 
@@ -623,32 +637,42 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
         }
     }
 
-    AppDialog(onDismiss) {
-        Text("切换权限等级", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.onSurface)
-        Text("当前 $level 级 · 设备 ${MockBms.deviceLabel}", fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    AppDialog(
+        onDismiss = onDismiss,
+        actions = {
+            DialogButtonBar(
+                negative = null,
+                positive = DialogButtonBarAction("关闭", onClick = onDismiss),
+            )
+        },
+    ) {
+        CouiText("切换权限等级", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
+            color = COUITheme.colorScheme.labelPrimary)
+        CouiText("当前 $level 级 · 设备 ${MockBms.deviceLabel}", fontSize = 11.sp,
+            color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 4.dp))
         if (editingLevel == 9) {
-            Text("管理员密码与部分新版固件的参数地址冲突；请先确认设备支持，不要试用未知密码。",
-                fontSize = 10.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+            CouiText("管理员密码与部分新版固件的参数地址冲突；请先确认设备支持，不要试用未知密码。",
+                fontSize = 10.sp, color = COUITheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
         }
-        Text(
+        CouiText(
             when {
                 busy -> "正在校验，请等待设备确认"
                 modifying -> "正在保存修改，请稍后校验"
                 canAuth -> "点已记住的等级校验；未设置的等级可输入密码"
                 else -> "未连接保护板，连接后才能校验"
             },
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
-        pwError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+        pwError?.let { CouiText(it, color = COUITheme.colorScheme.error, fontSize = 11.sp) }
         passwords.forEach { pw ->
             key("perm-${pw.level}") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                    .clickable(enabled = canAuth && !busy) {
+                RadioButtonPreference(
+                    title = if (pw.level == 9) "9 级厂家" else "${pw.level} 级",
+                    summary = if (plain.containsKey(pw.level)) "已记住" else "未设置",
+                    selected = pw.isCurrent,
+                    enabled = canAuth && !busy,
+                    onClick = {
                         val saved = plain[pw.level]
                         if (saved != null) authenticate(pw.level, saved)
                         else {
@@ -657,21 +681,13 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
                             visible = false
                             pwError = null
                         }
-                    }.padding(vertical = 8.dp),
-            ) {
-                Text(if (pw.level == 9) "9 级厂家" else "${pw.level} 级",
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                Text(if (plain.containsKey(pw.level)) "已记住" else "未设置",
-                    fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(12.dp))
-                RadioDot(selected = pw.isCurrent)
-            }
+                    },
+                )
             }
             if (editingLevel == pw.level) {
-                OutlinedTextField(
+                CouiTextField(
                     value = input, onValueChange = { input = it; pwError = null },
-                    label = { Text(if (pw.level == 9) "点分十进制（12 段）" else "输入 ${pw.level} 级密码") },
+                    label = if (pw.level == 9) "点分十进制（12 段）" else "输入 ${pw.level} 级密码",
                     singleLine = true, isError = pwError != null, enabled = !busy,
                     visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -679,17 +695,14 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { visible = !visible }) { Text(if (visible) "隐藏密码" else "显示密码") }
-                    Button(enabled = canAuth && !busy, onClick = { authenticate(pw.level, input.trim()) }) {
-                        Text(if (busy) "校验中" else "校验")
-                    }
+                    CouiTextButton(text = if (visible) "隐藏密码" else "显示密码", onClick = { visible = !visible })
+                    CouiButton(
+                        enabled = canAuth && !busy,
+                        onClick = { authenticate(pw.level, input.trim()) },
+                    ) { CouiText(if (busy) "校验中" else "校验") }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            HorizontalDivider(color = COUITheme.colorScheme.divider)
         }
     }
 }
-

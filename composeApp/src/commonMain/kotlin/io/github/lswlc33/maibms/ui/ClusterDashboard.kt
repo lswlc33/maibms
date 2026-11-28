@@ -3,8 +3,8 @@ package io.github.lswlc33.maibms.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import io.github.suqi8.coui.kmp.basic.Button as CouiButton
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults as CouiButtonDefaults
+import io.github.suqi8.coui.kmp.basic.TagView
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -63,27 +66,21 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.PI
 import kotlin.math.sin
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
 
 /**
  * 横屏表盘（仪表总成）：左盘总电压 + 中央 SOC 芯区 + 右盘功率，顶/底横条包夹。
  * 由 `Plan/横屏仪表原型.html` 定稿（A 案「新能源简洁」：弧量填充、无指针、大数字居盘心），
  * 数学全部来自 [ClusterMath]（原型「静态函数表」的 Kotlin 直迁），绘制口径与其 JS 逐项对应。
  *
- * 恒深色面（汽车仪表惯例，不随主题）；竖屏布局由 DashboardScreen 的宽度断点（≥600dp）
- * 自动切换进来——设备旋转到横屏、桌面拉宽窗口、顶栏入口锁向都会走到这里。
+ * 仪表绘制沿用专业刻度与弧线布局，表面与仪表色彩跟随 COUI 主题 tokens；
+ * 竖屏布局由 DashboardScreen 的宽度断点（≥600dp）自动切换进来。
  */
-private val ClusterFace0 = Color(0xFF0C1110)
-private val ClusterFace1 = Color(0xFF141B1A)
-private val ClusterLine = Color(0xFF243030)
-private val ClusterFg = Color(0xFFECF2F0)
-private val ClusterFg2 = Color(0xFF93A09D)
-private val ClusterFg3 = Color(0xFF5E6B68)
-private val ClusterTrack = Color(0xFF1D2827)
-private val ClusterGreen = Color(0xFF34D399)
-private val ClusterTeal = Color(0xFF2DD4BF)
-private val ClusterBlue = Color(0xFF60A5FA)
-private val ClusterAmber = Color(0xFFFBBF24)
-private val ClusterRed = Color(0xFFF87171)
+private data class ClusterPalette(
+    val face0: Color, val face1: Color, val line: Color,
+    val fg: Color, val fg2: Color, val fg3: Color, val track: Color,
+    val green: Color, val teal: Color, val blue: Color, val amber: Color, val red: Color,
+)
 
 @Composable
 fun ClusterDashboard(
@@ -98,6 +95,13 @@ fun ClusterDashboard(
     // 电压小数位按家族能力位（陆行官方 1 位、保护板/蓝宝 2 位），与竖屏大卡同一口径
     val caps by MockBms.caps.collectAsState()
     val voltsDecimals = caps.voltageDecimals
+    val colors = COUITheme.colorScheme
+    val palette = ClusterPalette(
+        face0 = colors.backgroundWithCard, face1 = colors.background,
+        line = colors.divider, fg = colors.labelPrimary, fg2 = colors.labelSecondary,
+        fg3 = colors.labelTertiary, track = colors.container4, green = colors.green,
+        teal = colors.mint, blue = colors.blue, amber = colors.orange, red = colors.red,
+    )
     val connected = link == io.github.lswlc33.maibms.transport.LinkState.Connected
     val linkLost = connected && stalled
     // 沉浸：表盘在组合期间隐藏状态栏+手势条（边缘滑动临时呼出），离开表盘自动恢复
@@ -108,7 +112,7 @@ fun ClusterDashboard(
 
     BoxWithConstraints(
         modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(ClusterFace0, ClusterFace1)))
+            .background(Brush.verticalGradient(listOf(palette.face0, palette.face1)))
     ) {
         val u = maxWidth / 112f   // 表盘单位的基准：全屏宽的 ~0.9%——16:9 主盒比全屏窄，
         // 字号/间距按它派生才不会溢出（之前按全屏宽派生，六灯排在盒内被裁）
@@ -133,7 +137,7 @@ fun ClusterDashboard(
             // ---- 顶条：背景延伸出安全区铺满全宽，内容收在安全区内 ----
             Row(
                 Modifier.fillMaxWidth()
-                    .background(ClusterLine.copy(alpha = 0.6f))
+                    .background(palette.line.copy(alpha = 0.6f))
                     .padding(
                         start = sideSafe + u * 1.9f, end = sideSafe + u * 1.9f,
                         top = u * 0.9f + topSafe, bottom = u * 0.9f,
@@ -144,25 +148,25 @@ fun ClusterDashboard(
                 Box(
                     Modifier.size(u * 0.95f).clip(CircleShape)
                         .background(when {
-                            !connected -> ClusterFg3
-                            linkLost -> ClusterAmber
-                            else -> ClusterGreen
+                            !connected -> palette.fg3
+                            linkLost -> palette.amber
+                            else -> palette.green
                         })
                 )
-                Text(
+                CouiText(
                     status.deviceName, fontSize = (u.value * 1.35).sp, fontWeight = FontWeight.SemiBold,
-                    color = ClusterFg, maxLines = 1,
+                    color = palette.fg, maxLines = 1,
                 )
                 if (caps.permission) ClusterChip("权限 ${status.permissionLevel} 级", u)
                 if (caps.runtime && status.hasReading("runtime")) ClusterChip("运行 ${status.runtime}", u)
                 Spacer(Modifier.weight(1f))
                 // 单位切换（W 默认 / kW），点按即切并落盘
-                ClusterChip(if (useKw) "单位 kW" else "单位 W", u, emphasize = true) {
+                ClusterChip(if (useKw) "单位 kW" else "单位 W", u) {
                     useKw = !useKw
                     AppStore.clusterPowerKw = useKw
                 }
                 // 退出仪表视图：回到卡片列（宽窗口里也退、并保持卡片态；Android 上同时解除锁向）
-                ClusterChip("退出仪表 ✕", u, emphasize = true, onClick = onExit)
+                ClusterChip("退出仪表 ✕", u, onClick = onExit)
             }
             // ---- 三区主视图：16:9 约束（用户定稿）——宽富余按高定宽居中，高富余按宽定高居中；
             //      富余部分只显背景。竖分隔线画满 16:9 盒高（不再通到顶/底条）。
@@ -178,44 +182,54 @@ fun ClusterDashboard(
                     Modifier.width(innerW).height(innerH).align(Alignment.Center)
                 ) {
                     Row(Modifier.fillMaxSize()) {
-                        ClusterGaugeV(status, Modifier.weight(1.08f).fillMaxHeight(), u, voltsDecimals)
+                        ClusterGaugeV(status, Modifier.weight(1.08f).fillMaxHeight(), u, palette, voltsDecimals)
                         ClusterMidColumn(
-                            status, connected, linkLost,
+                            status, connected, linkLost, palette,
                             Modifier.weight(1.18f).fillMaxHeight()
                                 .padding(horizontal = u * 1.6f, vertical = u * 0.8f),
                             u,
                         )
                         if (caps.antDetails || status.hasReading("power"))
-                            ClusterGaugeP(status, useKw, Modifier.weight(1.08f).fillMaxHeight(), u)
+                            ClusterGaugeP(status, useKw, Modifier.weight(1.08f).fillMaxHeight(), u, palette)
                     }
-                    Box(Modifier.align(Alignment.CenterStart).width(u * 0.09f).fillMaxHeight().background(ClusterLine))
-                    Box(Modifier.align(Alignment.CenterEnd).width(u * 0.09f).fillMaxHeight().background(ClusterLine))
+                    Box(Modifier.align(Alignment.CenterStart).width(u * 0.09f).fillMaxHeight().background(palette.line))
+                    Box(Modifier.align(Alignment.CenterEnd).width(u * 0.09f).fillMaxHeight().background(palette.line))
                 }
             }
             // ---- 底条：背景延伸出安全区铺满全宽，内容收在安全区内 ----
-            if (readError != null) Text(readError!!, color = ClusterAmber, fontSize = 11.sp,
+            if (readError != null) CouiText(readError!!, color = palette.amber, fontSize = 11.sp,
                 modifier = Modifier.padding(horizontal = sideSafe + 8.dp))
-            ClusterBottomBar(status, u, sideSafe, bottomSafe)
+            ClusterBottomBar(status, u, sideSafe, bottomSafe, palette)
         }
     }
 }
 
 /** 顶/底条与顶条按钮通用的胶囊 chip */
 @Composable
-private fun ClusterChip(text: String, u: Dp, emphasize: Boolean = false, onClick: (() -> Unit)? = null) {
-    Box(
-        Modifier.clip(RoundedCornerShape(99.dp))
-            .border(0.8.dp, if (emphasize) ClusterGreen.copy(alpha = 0.55f) else ClusterLine, RoundedCornerShape(99.dp))
-            .background(if (emphasize) ClusterGreen.copy(alpha = 0.08f) else Color.Transparent)
-            .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(horizontal = u * 0.95f, vertical = u * 0.22f),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text, fontSize = (u.value * 1.25).sp, color = if (emphasize) ClusterGreen else ClusterFg2,
-            fontWeight = if (emphasize) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-        )
+private fun ClusterChip(text: String, u: Dp, onClick: (() -> Unit)? = null) {
+    if (onClick == null) {
+        TagView(text = text, modifier = Modifier)
+    } else {
+        // COUI Button 自带内容布局；不要用 Modifier.height() 把它压到 24dp，
+        // 否则按钮的内部文本基线会被裁掉（尤其是横屏仪表的单位/退出标签）。
+        CouiButton(
+            onClick = onClick,
+            minWidth = 0.dp,
+            minHeight = (u * 2.5f).coerceAtLeast(36.dp),
+            insideMargin = PaddingValues(
+                horizontal = u * 1.4f,
+                vertical = u * 0.45f,
+            ),
+        ) {
+            CouiText(
+                text,
+                style = CouiButtonDefaults.textStyleSmall().copy(
+                    fontSize = (u.value * 1.1f).sp,
+                    lineHeight = (u.value * 1.45f).sp,
+                ),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -223,11 +237,14 @@ private fun ClusterChip(text: String, u: Dp, emphasize: Boolean = false, onClick
 
 @Composable
 private fun ClusterMidColumn(
-    status: BmsStatus, connected: Boolean, linkLost: Boolean,
+    status: BmsStatus, connected: Boolean, linkLost: Boolean, palette: ClusterPalette,
     modifier: Modifier = Modifier, u: Dp,
 ) {
     val caps by MockBms.caps.collectAsState()
-    val charging = status.hasReading("power") && status.powerForGauge() < -20
+    // 方向用 chargeDirection()（设备回报状态优先、电流兜底），不再按功率阈值猜：
+    // 充电末期功率小，阈值判定会把「充电中」显示成待机/放电。
+    val direction = status.chargeDirection()
+    val charging = direction == ChargeDirection.Charging
     val remainAh = status.remainCapAh
     Column(
         modifier,
@@ -238,31 +255,31 @@ private fun ClusterMidColumn(
         // SOC 大字 + 状态章
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u * 1.4f)) {
             if (caps.antDetails || status.hasReading("soc")) Row(verticalAlignment = Alignment.Bottom) {
-                Text(
+                CouiText(
                     if (status.hasReading("soc")) status.soc.toString() else "--",
                     fontSize = (u.value * 5.6).sp, fontWeight = FontWeight.Light,
-                    color = ClusterFg, maxLines = 1,
+                    color = palette.fg, maxLines = 1,
                 )
-                Text("%", fontSize = (u.value * 2.3).sp, color = ClusterFg2, modifier = Modifier.padding(bottom = u * 0.7f))
+                CouiText("%", fontSize = (u.value * 2.3).sp, color = palette.fg2, modifier = Modifier.padding(bottom = u * 0.7f))
             }
             val state = when {
-                !status.hasData -> "未连接" to ClusterFg2
-                !status.hasReading("power") -> status.battState to ClusterFg2
-                charging -> "充电" to ClusterTeal
-                status.powerForGauge() > 20 -> "放电" to ClusterGreen
-                else -> "待机" to ClusterFg2
+                !status.hasData -> "未连接" to palette.fg2
+                !status.hasReading("power") -> status.battState to palette.fg2
+                direction == ChargeDirection.Charging -> "充电" to palette.teal
+                direction == ChargeDirection.Discharging -> "放电" to palette.green
+                else -> "待机" to palette.fg2
             }
             Box(
                 Modifier.clip(RoundedCornerShape(99.dp))
                     .border(0.8.dp, state.second, RoundedCornerShape(99.dp))
                     .padding(horizontal = u * 1.5f, vertical = u * 0.28f)
             ) {
-                Text(state.first, fontSize = (u.value * 1.5).sp, fontWeight = FontWeight.SemiBold, color = state.second)
+                CouiText(state.first, fontSize = (u.value * 1.5).sp, fontWeight = FontWeight.SemiBold, color = state.second)
             }
         }
         // 10 段电量条（<15% 整条转红）
         val lit = if (status.hasData) ClusterMath.socSegments(status.soc) else 0
-        val segColor = if (status.hasData && ClusterMath.socLow(status.soc)) ClusterRed else ClusterGreen
+        val segColor = if (status.hasData && ClusterMath.socLow(status.soc)) palette.red else palette.green
         if (caps.antDetails || status.hasReading("soc")) Row(
             Modifier.fillMaxWidth().padding(horizontal = u * 0.8f).height(u * 1.85f),
             horizontalArrangement = Arrangement.spacedBy(u * 0.34f),
@@ -271,13 +288,13 @@ private fun ClusterMidColumn(
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
                         .clip(RoundedCornerShape(u * 0.3f))
-                        .background(if (i < lit) segColor else ClusterTrack)
+                        .background(if (i < lit) segColor else palette.track)
                 )
             }
         }
         // 充电闪电占位（恒高，避免切换时跳动）
         Box(Modifier.height(u * 1.8f)) {
-            if (charging) Text("⚡ ⚡", fontSize = (u.value * 1.5).sp, color = ClusterAmber)
+            if (charging) CouiText("⚡ ⚡", fontSize = (u.value * 1.5).sp, color = palette.amber)
         }
         // 剩余时间（扩展段 86/88；0=设备未报 → "--"）：**两行**显示——中央列宽度按 16:9 盒定，
         // 手机横屏（比 16:9 宽）时一行里塞两组「标签+值」会把末尾的值压成逐字换行，
@@ -286,38 +303,38 @@ private fun ClusterMidColumn(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(u * 0.5f),
         ) {
-            if (charging && status.remainChargeMin > 0) ClusterRemainLine("充电剩余", fmtRemainingMin(status.remainChargeMin), u)
-            if (!charging && status.remainDischargeMin > 0) ClusterRemainLine("放电剩余", fmtRemainingMin(status.remainDischargeMin), u)
+            if (charging && status.remainChargeMin > 0) ClusterRemainLine("充电剩余", fmtRemainingMin(status.remainChargeMin), u, palette)
+            if (!charging && status.remainDischargeMin > 0) ClusterRemainLine("放电剩余", fmtRemainingMin(status.remainDischargeMin), u, palette)
         }
         // 六灯排
         // 六灯排：SpaceEvenly 随列宽自适应分布（fixed 间距在 16:9 盒的中央列里会溢出被裁）
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            ClusterLed("连接", u, ClusterGreen, connected)
+            ClusterLed("连接", u, palette.green, connected, palette)
             if (caps.mos && status.hasReading("mos")) {
-                ClusterLed("充电MOS", u, ClusterTeal, status.chMos == "开启")
-                ClusterLed("放电MOS", u, ClusterGreen, status.disMos == "开启")
+                ClusterLed("充电MOS", u, palette.teal, status.chMos == "开启", palette)
+                ClusterLed("放电MOS", u, palette.green, status.disMos == "开启", palette)
             }
-            if (caps.balance && status.hasReading("balance")) ClusterLed("均衡", u, ClusterBlue, status.balance == "均衡中")
-            if (caps.protectAlarm && status.alarmList.isNotEmpty()) ClusterLed("告警", u, ClusterAmber, true)
-            if (caps.protectAlarm && status.protectList.isNotEmpty()) ClusterLed("保护", u, ClusterRed, true)
+            if (caps.balance && status.hasReading("balance")) ClusterLed("均衡", u, palette.blue, status.balance == "均衡中", palette)
+            if (caps.protectAlarm && status.alarmList.isNotEmpty()) ClusterLed("告警", u, palette.amber, true, palette)
+            if (caps.protectAlarm && status.protectList.isNotEmpty()) ClusterLed("保护", u, palette.red, true, palette)
         }
         // 剩余 Ah 供剩余时间旁证（占用空间小，跟随底条数据）
-        if (linkLost) Text("设备失联 · 数据停流", fontSize = (u.value * 1.2).sp, color = ClusterAmber)
-        else if (status.hasReading("remaining")) Text("剩余 ${fmt1(remainAh)}Ah", fontSize = (u.value * 1.2).sp, color = ClusterFg3)
+        if (linkLost) CouiText("设备失联 · 数据停流", fontSize = (u.value * 1.2).sp, color = palette.amber)
+        else if (status.hasReading("remaining")) CouiText("剩余 ${fmt1(remainAh)}Ah", fontSize = (u.value * 1.2).sp, color = palette.fg3)
     }
 }
 
 /** 中央芯区「剩余时间」的一行：标签 + 值居中、单行不换行（列窄时靠两行排版，不靠断字） */
 @Composable
-private fun ClusterRemainLine(label: String, value: String, u: Dp) {
+private fun ClusterRemainLine(label: String, value: String, u: Dp, palette: ClusterPalette) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(u * 0.9f),
     ) {
-        Text(label, fontSize = (u.value * 1.45).sp, color = ClusterFg2, maxLines = 1, softWrap = false)
-        Text(
+        CouiText(label, fontSize = (u.value * 1.45).sp, color = palette.fg2, maxLines = 1, softWrap = false)
+        CouiText(
             value,
-            fontSize = (u.value * 1.45).sp, fontWeight = FontWeight.SemiBold, color = ClusterFg,
+            fontSize = (u.value * 1.45).sp, fontWeight = FontWeight.SemiBold, color = palette.fg,
             maxLines = 1, softWrap = false,
         )
     }
@@ -325,14 +342,14 @@ private fun ClusterRemainLine(label: String, value: String, u: Dp) {
 
 /** 指示灯：圆点 + 9.5sp 字，灭灯一律暗灰 */
 @Composable
-private fun ClusterLed(label: String, u: Dp, color: Color, on: Boolean) {
+private fun ClusterLed(label: String, u: Dp, color: Color, on: Boolean, palette: ClusterPalette) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(u * 0.35f)) {
         Box(
             Modifier.size(u * 1.45f).clip(CircleShape)
-                .background(if (on) color else ClusterTrack)
-                .border(0.6.dp, if (on) color else ClusterLine, CircleShape)
+                .background(if (on) color else palette.track)
+                .border(0.6.dp, if (on) color else palette.line, CircleShape)
         )
-        Text(label, fontSize = (u.value * 1.05).sp, color = if (on) ClusterFg2 else ClusterFg3, maxLines = 1)
+        CouiText(label, fontSize = (u.value * 1.05).sp, color = if (on) palette.fg2 else palette.fg3, maxLines = 1)
     }
 }
 
@@ -340,7 +357,7 @@ private fun ClusterLed(label: String, u: Dp, color: Color, on: Boolean) {
 
 /** 左盘 · 总电压：量程 串数×2.5~4.5V，红区>过充、琥珀区<过放压在填充之上 */
 @Composable
-private fun ClusterGaugeV(status: BmsStatus, modifier: Modifier = Modifier, u: Dp, voltsDecimals: Int = 2) {
+private fun ClusterGaugeV(status: BmsStatus, modifier: Modifier = Modifier, u: Dp, palette: ClusterPalette, voltsDecimals: Int = 2) {
     val textMeasurer = rememberTextMeasurer()
     val hasData = status.hasData
     val cellCount = status.cells.size
@@ -354,34 +371,34 @@ private fun ClusterGaugeV(status: BmsStatus, modifier: Modifier = Modifier, u: D
         // 决定，比按短边算大 ~36%；外发光再留 6% 余量。弧足迹垂直居中（cy=0.5h）。
         val r = min(size.width / 2f, size.height / 1.707f) * 0.97f
         val stroke = r * 0.133f
-        dialTrack(cx, cy, r, stroke)
+        dialTrack(cx, cy, r, stroke, palette.track)
         // 没有真实串数时不画保护带，避免把中性展示量程误认为设备安全阈值。
         spec.amberTo?.let { amber ->
             val amberSweep = ClusterMath.sweepAngle(range.start, range.endInclusive, amber) - ClusterMath.START_ANGLE
-            dialArc(cx, cy, r, stroke, ClusterAmber.copy(alpha = 0.5f), ClusterMath.START_ANGLE, amberSweep, glow = false, cap = StrokeCap.Butt)
+            dialArc(cx, cy, r, stroke, palette.amber.copy(alpha = 0.5f), ClusterMath.START_ANGLE, amberSweep, glow = false, cap = StrokeCap.Butt)
         }
         spec.redFrom?.let { red ->
             val redStart = ClusterMath.sweepAngle(range.start, range.endInclusive, red)
-            dialArc(cx, cy, r, stroke, ClusterRed.copy(alpha = 0.5f), redStart, ClusterMath.END_ANGLE - redStart, glow = false, cap = StrokeCap.Butt)
+            dialArc(cx, cy, r, stroke, palette.red.copy(alpha = 0.5f), redStart, ClusterMath.END_ANGLE - redStart, glow = false, cap = StrokeCap.Butt)
         }
         // 值弧（teal 发光 + 绿填充）
         if (hasData) {
             val sweep = ClusterMath.sweepAngle(range.start, range.endInclusive, fillV) - ClusterMath.START_ANGLE
-            if (sweep > 0.5f) dialArc(cx, cy, r, stroke, ClusterTeal.copy(alpha = 0.28f), ClusterMath.START_ANGLE, sweep, glowWidth = stroke * 1.9f)
-            if (sweep > 0.5f) dialArc(cx, cy, r, stroke, ClusterGreen, ClusterMath.START_ANGLE, sweep)
+            if (sweep > 0.5f) dialArc(cx, cy, r, stroke, palette.teal.copy(alpha = 0.28f), ClusterMath.START_ANGLE, sweep, glowWidth = stroke * 1.9f)
+            if (sweep > 0.5f) dialArc(cx, cy, r, stroke, palette.green, ClusterMath.START_ANGLE, sweep)
         }
-        dialTicks(cx, cy, ClusterMath.ticksV(range), range, r, zeroBold = false)
+        dialTicks(cx, cy, ClusterMath.ticksV(range), range, r, zeroBold = false, palette = palette)
         // 盘心数字
         drawCenterText(
             textMeasurer, if (hasData) "%.${voltsDecimals}f".fmt(fillV) else "--", "总电压 V",
-            cx, cy, r, u,
+            cx, cy, r, u, palette.fg, palette.fg2,
         )
     }
 }
 
 /** 右盘 · 功率：中零双向（W 域），放电侧按阶梯三色带、充电侧绿带，单位 W/kW 切换 */
 @Composable
-private fun ClusterGaugeP(status: BmsStatus, useKw: Boolean, modifier: Modifier = Modifier, u: Dp) {
+private fun ClusterGaugeP(status: BmsStatus, useKw: Boolean, modifier: Modifier = Modifier, u: Dp, palette: ClusterPalette) {
     val textMeasurer = rememberTextMeasurer()
     val hasData = status.hasData
     val stages = AppStore.powerStagesW
@@ -395,12 +412,12 @@ private fun ClusterGaugeP(status: BmsStatus, useKw: Boolean, modifier: Modifier 
         // 同左盘：半径贴满 270° 弧足迹（宽 2r × 高 1.707r）双向取 min，外发光留 6%
         val r = min(size.width / 2f, size.height / 1.707f) * 0.97f
         val stroke = r * 0.133f
-        dialTrack(cx, cy, r, stroke)
+        dialTrack(cx, cy, r, stroke, palette.track)
         // 充电绿带（0 → -副档位）与放电三色带，弱化铺底
         val zeroA = ClusterMath.sweepAngle(range.start, range.endInclusive, 0f)
         val chgA = ClusterMath.sweepAngle(range.start, range.endInclusive, chargeFrom)
-        dialArc(cx, cy, r, stroke, ClusterTeal.copy(alpha = 0.3f), chgA, zeroA - chgA, glow = false, cap = StrokeCap.Butt)
-        val bandColors = listOf(ClusterGreen, ClusterBlue, ClusterRed)
+        dialArc(cx, cy, r, stroke, palette.teal.copy(alpha = 0.3f), chgA, zeroA - chgA, glow = false, cap = StrokeCap.Butt)
+        val bandColors = listOf(palette.green, palette.blue, palette.red)
         zones.forEachIndexed { i, z ->
             val a0 = ClusterMath.sweepAngle(range.start, range.endInclusive, z.fromW)
             val a1 = ClusterMath.sweepAngle(range.start, range.endInclusive, z.toW)
@@ -413,31 +430,34 @@ private fun ClusterGaugeP(status: BmsStatus, useKw: Boolean, modifier: Modifier 
             val sweep = kotlin.math.abs(a - zeroA)
             if (sweep > 0.5f) {
                 val color = when {
-                    fillW < -2f -> ClusterTeal
+                    fillW < -2f -> palette.teal
                     fillW > 2f -> bandColors[ClusterMath.zoneIndexW(stages, fillW).coerceAtMost(2)]
-                    else -> ClusterFg2
+                    else -> palette.fg2
                 }
                 dialArc(cx, cy, r, stroke, color.copy(alpha = 0.28f), start, sweep, glowWidth = stroke * 1.9f)
                 dialArc(cx, cy, r, stroke, color, start, sweep)
             }
         }
-        dialTicks(cx, cy, ClusterMath.ticksP(range, useKw), range, r, zeroBold = true)
+        dialTicks(cx, cy, ClusterMath.ticksP(range, useKw), range, r, zeroBold = true, palette = palette)
+        // 符号口径：数据层统一「充电正、放电负」，fmtPower 自带 "+" 前缀表示充电，
+        // 与下面电流的 "+"（current > 0.05 = 充电）同向；fillW 是表盘取反后的值，
+        // 所以它的正负与文本标签相反（fillW < 0 = 充电），这里只用于判断标签，不参与显示数值。
         drawCenterText(
             textMeasurer,
             if (hasData) ClusterMath.fmtPower(status.power.toFloat(), useKw) else "--",
             if (!hasData) "" else (if (fillW < -2f) "充电 " else if (fillW > 2f) "放电 " else "") +
                 (if (useKw) "%.2fkW".fmt(kotlin.math.abs(fillW) / 1000) else "${kotlin.math.abs(fillW).toInt()}W") +
                 " · " + (if (status.current > 0.05f) "+" else "") + "%.1fA".fmt(status.current),
-            cx, cy, r, u,
+            cx, cy, r, u, palette.fg, palette.fg2,
         )
     }
 }
 
 /* ---- 绘制基元（角度口径 = ClusterMath/原型：0°=3点钟、顺时针） ---- */
 
-private fun DrawScope.dialTrack(cx: Float, cy: Float, r: Float, stroke: Float) {
+private fun DrawScope.dialTrack(cx: Float, cy: Float, r: Float, stroke: Float, color: Color) {
     drawArc(
-        color = ClusterTrack, startAngle = ClusterMath.START_ANGLE, sweepAngle = ClusterMath.SWEEP,
+        color = color, startAngle = ClusterMath.START_ANGLE, sweepAngle = ClusterMath.SWEEP,
         useCenter = false, topLeft = Offset(cx - r, cy - r), size = Size(r * 2f, r * 2f),
         style = Stroke(stroke, cap = StrokeCap.Round),
     )
@@ -462,7 +482,7 @@ private fun DrawScope.dialArc(
 
 private fun DrawScope.dialTicks(
     cx: Float, cy: Float, ticks: List<ClusterMath.Tick>,
-    range: ClosedFloatingPointRange<Float>, r: Float, zeroBold: Boolean,
+    range: ClosedFloatingPointRange<Float>, r: Float, zeroBold: Boolean, palette: ClusterPalette,
 ) {
     val majorLen = r * 0.124f
     val minorLen = r * 0.057f
@@ -472,9 +492,9 @@ private fun DrawScope.dialTicks(
         val zero = zeroBold && kotlin.math.abs(tick.value) < 1e-3f
         drawLine(
             color = when {
-                zero -> ClusterFg
-                tick.major -> Color(0xFF8A9693)
-                else -> Color(0xFF414D4A)
+                zero -> palette.fg
+                tick.major -> palette.fg3
+                else -> palette.track
             },
             start = pointOn(cx, cy, r, a), end = pointOn(cx, cy, r - len, a),
             strokeWidth = when {
@@ -489,13 +509,13 @@ private fun DrawScope.dialTicks(
 /** 盘心大数字 + 小字：画在指针根部下方（cy + r*0.30 起），与原型文字位一致 */
 private fun DrawScope.drawCenterText(
     textMeasurer: androidx.compose.ui.text.TextMeasurer,
-    value: String, sub: String, cx: Float, cy: Float, r: Float, u: Dp,
+    value: String, sub: String, cx: Float, cy: Float, r: Float, u: Dp, valueColor: Color, subColor: Color,
 ) {
     val valStyle = TextStyle(
         fontSize = (u.value * 3.2f).sp, fontWeight = FontWeight.SemiBold,
-        fontFamily = FontFamily.Monospace, color = ClusterFg,
+        fontFamily = FontFamily.Monospace, color = valueColor,
     )
-    val subStyle = TextStyle(fontSize = (u.value * 1.15f).sp, color = ClusterFg2)
+    val subStyle = TextStyle(fontSize = (u.value * 1.15f).sp, color = subColor)
     val vm = textMeasurer.measure(value, valStyle)
     drawText(vm, topLeft = Offset(cx - vm.size.width / 2f, cy + r * 0.30f))
     if (sub.isNotEmpty()) {
@@ -514,7 +534,7 @@ private fun fmt1(v: Double): String = "%.1f".fmt(v)
 /* ================= 底条 ================= */
 
 @Composable
-private fun ClusterBottomBar(status: BmsStatus, u: Dp, sideSafe: Dp, bottomSafe: Dp) {
+private fun ClusterBottomBar(status: BmsStatus, u: Dp, sideSafe: Dp, bottomSafe: Dp, palette: ClusterPalette) {
     val on = status.hasData
     val maxCell = status.cells.firstOrNull { it.isMax }
     val minCell = status.cells.firstOrNull { it.isMin }
@@ -523,7 +543,7 @@ private fun ClusterBottomBar(status: BmsStatus, u: Dp, sideSafe: Dp, bottomSafe:
     // 背景延伸出安全区铺满全宽；文字与主区同宽（对称安全区内不显示内容）
     Row(
         Modifier.fillMaxWidth()
-            .background(ClusterLine.copy(alpha = 0.6f))
+            .background(palette.line.copy(alpha = 0.6f))
             .padding(
                 start = sideSafe + u * 0.5f, end = sideSafe + u * 0.5f,
                 top = u * 0.9f, bottom = u * 0.9f + bottomSafe,
@@ -532,21 +552,21 @@ private fun ClusterBottomBar(status: BmsStatus, u: Dp, sideSafe: Dp, bottomSafe:
         horizontalArrangement = Arrangement.spacedBy(u * 2.0f),
     ) {
         if (status.cells.any { !it.missing }) {
-            ClusterBot("单体 ${status.maxCell}@${maxCell?.index ?: "-"} / ${status.minCell}@${minCell?.index ?: "-"}", u)
-            ClusterBot("压差 ${status.deltaCell}V", u)
-            ClusterBot("平均 ${status.avgCell}V", u)
+            ClusterBot("单体 ${status.maxCell}@${maxCell?.index ?: "-"} / ${status.minCell}@${minCell?.index ?: "-"}", u, palette)
+            ClusterBot("压差 ${status.deltaCell}V", u, palette)
+            ClusterBot("平均 ${status.avgCell}V", u, palette)
         }
-        if (on && mosTemp != null) ClusterBot("MOS ${"%.1f°".fmt(mosTemp)}", u)
+        if (on && mosTemp != null) ClusterBot("MOS ${"%.1f°".fmt(mosTemp)}", u, palette)
         if (status.hasReading("remaining") && status.hasReading("capacity"))
-            ClusterBot("剩余 ${"%.1f".fmt(status.remainCapAh)}/${"%.0f".fmt(status.totalCapAh)}Ah", u)
-        if (status.hasReading("current")) ClusterBot("电流 ${(if (status.current > 0.05) "+" else "") + "%.1fA".fmt(status.current)}", u)
+            ClusterBot("剩余 ${"%.1f".fmt(status.remainCapAh)}/${"%.0f".fmt(status.totalCapAh)}Ah", u, palette)
+        if (status.hasReading("current")) ClusterBot("电流 ${(if (status.current > 0.05) "+" else "") + "%.1fA".fmt(status.current)}", u, palette)
         if (on && status.alarmList.isNotEmpty()) {
-            Text("⚠ ${status.alarmList.first()}", fontSize = (u.value * 1.35).sp, color = ClusterAmber, maxLines = 1)
+            CouiText("⚠ ${status.alarmList.first()}", fontSize = (u.value * 1.35).sp, color = palette.amber, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun ClusterBot(text: String, u: Dp) {
-    Text(text, fontSize = (u.value * 1.35).sp, color = ClusterFg2, maxLines = 1)
+private fun ClusterBot(text: String, u: Dp, palette: ClusterPalette) {
+    CouiText(text, fontSize = (u.value * 1.35).sp, color = palette.fg2, maxLines = 1)
 }

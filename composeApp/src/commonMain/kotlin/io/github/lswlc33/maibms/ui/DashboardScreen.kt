@@ -11,20 +11,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.lswlc33.maibms.data.AppStore
 import io.github.lswlc33.maibms.data.BmsLog
 import io.github.lswlc33.maibms.data.MockBms
@@ -33,7 +36,17 @@ import io.github.lswlc33.maibms.data.fmt
 import io.github.lswlc33.maibms.data.hasReading
 import io.github.lswlc33.maibms.data.hasRelayInfo
 import io.github.lswlc33.maibms.transport.DeviceFamily
+import io.github.suqi8.coui.kmp.basic.Button as CouiButton
+import io.github.suqi8.coui.kmp.basic.IconButton as CouiIconButton
+import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 
 /**
  * 首屏耗时 Toast 的上限：只有 20s 内出数才弹。
@@ -101,41 +114,31 @@ fun DashboardScreen(
     // 仪表视图（横屏表盘）：**只按宽高比自动进入**（宽 ≥ 高 × 1.2，见 ClusterMode）——
     // 手机/平板横屏、拉宽的桌面窗口自动进；正方形屏与大竖屏不进（表盘在那种窗口里只能压成
     // 一条 2.4:1 的横带）。三端都可以手动进出：顶栏「仪表视图」进、表盘内「退出仪表」出。
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
         if (useClusterLayout(maxWidth, maxHeight) && !showGuide) {
             ClusterDashboard(status, onExit = { exitCluster() })
         } else {
         Column(Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 4.dp))
-            // 顶栏：标题 + 横屏入口 + 加号菜单
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-                Text("麻衣 BMS", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.weight(1f))
-                // 仪表视图入口：三端都显示（原先只给能锁方向的 Android）——手动进入不依赖屏幕方向，
-                // 正方形屏/竖屏平板上也能用；Android 顺带锁横屏，让表盘铺满整屏
-                if (!showGuide) Box(
-                    Modifier.clip(RoundedCornerShape(99.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable {
-                            enterCluster()
-                            if (supportsOrientationLock) showSystemToast("已进入仪表视图 · 转到横屏更完整")
-                        }
-                        .padding(horizontal = 11.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("仪表视图", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                }
-                Spacer(Modifier.width(10.dp))
-                if (showScanEntry) {
-                    // 直接开扫描面板（原先还要过一层「扫码连接/管理设备」菜单，两项指向同一个弹窗）
-                    Box(
-                        Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).clickable { onOpenScan() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("＋", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            SmallTopAppBar(
+                title = "麻衣 BMS",
+                color = COUITheme.colorScheme.backgroundWithCard,
+                actions = {
+                    if (!showGuide) {
+                        CouiTextButton(
+                            text = "仪表视图",
+                            onClick = {
+                                enterCluster()
+                                if (supportsOrientationLock) showSystemToast("已进入仪表视图 · 转到横屏更完整")
+                            },
+                        )
                     }
-                }
-            }
+                    if (showScanEntry) {
+                        CouiIconButton(onClick = onOpenScan) {
+                            CouiText("＋", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                },
+            )
             if (showGuide) {
                 DashboardConnectionGuide(
                     reconnecting = connectionIntentActive && !manual,
@@ -235,10 +238,10 @@ fun DashboardScreen(
                     SectionHeader("趋势 · 近 1 分钟", tail = "— 电流 ─ 电压")
                     if (status.trendCurrent.size < 2 && status.trendVolt.size < 2) {
                         Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
-                            Text(
+                            CouiText(
                                 if (!status.hasData) "未连接 · 无数据"
                                 else "采集中…（轮询回填，约 1 分钟成线）",
-                                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 10.5.sp, color = COUITheme.colorScheme.labelSecondary,
                             )
                         }
                     } else {
@@ -292,10 +295,10 @@ fun DashboardScreen(
 @Composable
 fun TrendLines(current: List<Float>, volt: List<Float>) {
     // 照截图：彩线 + 同色渐变面积 + 线尾圆点；电流=主色绿，电压=图表蓝
-    val currentColor = MaterialTheme.colorScheme.primary
+    val currentColor = COUITheme.colorScheme.primary
     val voltColor = BmsColors.ChartBlue
-    val grid = MaterialTheme.colorScheme.outlineVariant
-    val cutout = MaterialTheme.colorScheme.surface   // draw lambda 不是 @Composable，颜色先取出来
+    val grid = COUITheme.colorScheme.divider
+    val cutout = COUITheme.colorScheme.cardBackground   // draw lambda 不是 @Composable，颜色先取出来
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(56.dp)) {
         val w = size.width; val h = size.height
         val padY = 6.dp.toPx()          // 上下留白：否则电池静置时曲线会贴在边框上，像渲染坏了
@@ -373,150 +376,168 @@ fun ScanDialog(onDismiss: () -> Unit, onConnect: (String, io.github.lswlc33.maib
         supportHint = null
         io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily)
     }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight).clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surface).padding(18.dp)
-        ) {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            Text("附近的设备", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-            val families = listOf(null) + io.github.lswlc33.maibms.transport.DeviceFamily.values()
-                .filter { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
-            Column {
-                families.chunked(4).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        row.forEach { family ->
-                            TextButton(onClick = { selectedFamily = family }, modifier = Modifier.weight(1f)) {
+    OverlayDialog(
+        show = true,
+        onDismissRequest = onDismiss,
+        content = {
+            BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(COUITheme.colorScheme.cardBackground)
+                        .padding(18.dp),
+                ) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        CouiText("附近的设备", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
+                        val families = listOf(null) + io.github.lswlc33.maibms.transport.DeviceFamily.values()
+                            .filter { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
+                        FlowRow(Modifier.fillMaxWidth().selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            families.forEach { family ->
                                 val title = family?.label?.removeSuffix("保护板")?.removeSuffix("电量计") ?: "自动"
-                                Text(title, fontSize = 11.sp, fontWeight = if (selectedFamily == family) FontWeight.ExtraBold else FontWeight.Normal)
+                                val checked = selectedFamily == family
+                                Chip(selected = checked, label = title, onClick = { selectedFamily = family })
                             }
                         }
-                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-            Text("广播名被改过时可手选板型；小哈仅广播电量，星恒/智霸/闪充直连协议待确认。", fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            (supportHint ?: selectedFamily?.connectionSupportHint)?.let {
-                Text(it, fontSize = 11.sp, color = BmsColors.WarnAmber, modifier = Modifier.padding(vertical = 4.dp))
-            }
-            Text(
-                when {
-                    !canScan -> "当前平台没有蓝牙扫描（桌面端）"
-                    scanError != null -> scanError!!
-                    scanning -> "扫描中… 保护板 / 电量计 · 信号强度排序"
-                    results.isEmpty() -> "扫描结束 · 未发现保护板/电量计"
-                    else -> "已发现 ${results.size} 台设备"
-                },
-                fontSize = 11.5.sp,
-                color = if (scanError != null) BmsColors.WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-            )
-            if (canScan && scanError == null && !scanning && results.isEmpty()) {
-                Text("未发现保护板/电量计。确认设备已上电、手机蓝牙已打开且在附近。",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 6.dp))
-            }
-            // 历史设备快速连接：不用等扫描，点一下直接回连（回连也走扫描不到的等待式建链路径）
-            val history = remember { io.github.lswlc33.maibms.data.DeviceProfiles.all()
-                .sortedByDescending { it.lastConnectedAt } }
-            if (history.isNotEmpty()) {
-                Text("历史设备", fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 2.dp))
-                history.forEach { p ->
-                    // key：列表重排时保持节点身份。否则 iOS 上「按下→松开」之间若节点被替换，
-                    // 这次点击会被丢弃（扫描列表每 600ms 整表重排，点击丢失率很高）
-                    key("history-${p.address}") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable { connectSelected(p.address, p.family.takeIf { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
-                                ?: io.github.lswlc33.maibms.transport.DeviceFamily.matchName(p.name)) }
-                            .padding(vertical = 6.dp)
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text(p.address, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        CouiText("广播名被改过时可手选板型；小哈仅广播电量，星恒/智霸/闪充直连协议待确认。", fontSize = 10.sp,
+                            color = COUITheme.colorScheme.labelSecondary)
+                        (supportHint ?: selectedFamily?.connectionSupportHint)?.let {
+                            CouiText(it, fontSize = 11.sp, color = BmsColors.WarnAmber, modifier = Modifier.padding(vertical = 4.dp))
                         }
-                        Text("连接 ›", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        CouiText(
+                            when {
+                                !canScan -> "当前平台没有蓝牙扫描（桌面端）"
+                                scanError != null -> scanError!!
+                                scanning -> "扫描中… 保护板 / 电量计 · 信号强度排序"
+                                results.isEmpty() -> "扫描结束 · 未发现保护板/电量计"
+                                else -> "已发现 ${results.size} 台设备"
+                            },
+                            fontSize = 11.5.sp,
+                            color = if (scanError != null) BmsColors.WarnAmber else COUITheme.colorScheme.labelSecondary,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                        )
+                        if (canScan && scanError == null && !scanning && results.isEmpty()) {
+                            CouiText("未发现保护板/电量计。确认设备已上电、手机蓝牙已打开且在附近。",
+                                fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
+                                modifier = Modifier.padding(bottom = 6.dp))
+                        }
+                        val history = remember { io.github.lswlc33.maibms.data.DeviceProfiles.all()
+                            .sortedByDescending { it.lastConnectedAt } }
+                        if (history.isNotEmpty()) {
+                            CouiText("历史设备", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.padding(top = 2.dp))
+                            history.forEach { p ->
+                                key("history-${p.address}") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clickable { connectSelected(p.address, p.family.takeIf { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
+                                                ?: io.github.lswlc33.maibms.transport.DeviceFamily.matchName(p.name)) }
+                                            .padding(vertical = 6.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            CouiText(p.displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary)
+                                            CouiText(p.address, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
+                                        }
+                                        CouiText("连接 ›", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = COUITheme.colorScheme.divider, modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                        results.forEach { d ->
+                            key("scan-${d.address}") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clickable { selected = d.address }
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = 7.dp),
+                                ) {
+                                    RadioDot(selected == d.address)
+                                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                                        CouiText(d.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary)
+                                        CouiText(
+                                            if (d.family == io.github.lswlc33.maibms.transport.DeviceFamily.Unknown) d.address
+                                            else "${d.address} · ${d.family.label}" +
+                                                (d.advertisedSoc?.let { " · 广播电量 $it%" } ?: ""),
+                                            fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary,
+                                        )
+                                    }
+                                    CouiText("${d.rssi} dBm", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
+                                }
+                            }
+                        }
+                        if (scanning) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
+                            StatusDot(BmsColors.OffGray, 6.dp)
+                            CouiText("正在搜索…", fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 9.dp))
+                        }
                     }
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 6.dp))
-            }
-            results.forEach { d ->
-                // 同上：地址是稳定身份。扫描中 RSSI 每拍变化会重排整表，没有 key 时
-                // iOS 上点击常在「按下→松开」之间失效（本次报障的直接原因）
-                key("scan-${d.address}") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                        .clickable { selected = d.address }
-                        // 热区加高：iOS 触摸判定比 Android 严格，行太矮（约 33dp）容易判成滑动手势
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = 7.dp)
-                ) {
-                    RadioDot(selected == d.address)
-                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
-                        Text(d.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            if (d.family == io.github.lswlc33.maibms.transport.DeviceFamily.Unknown) d.address
-                            else "${d.address} · ${d.family.label}" +
-                                (d.advertisedSoc?.let { " · 广播电量 $it%" } ?: ""),
-                            fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        if (canScan && !scanning) {
+                            CouiTextButton(
+                                text = "重新扫描",
+                                onClick = { scope.launch { io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        val fullName = results.firstOrNull { it.address == selected }?.name
+                        val selName = fullName?.let { if (it.length > 12) it.take(12) + "…" else it }
+                        DialogButtonBar(
+                            negative = DialogButtonBarAction("关闭", onClick = onDismiss),
+                            positive = DialogButtonBarAction(
+                                text = if (selName != null) "连接 $selName" else "连接",
+                                enabled = selected != null,
+                                recommended = true,
+                                onClick = {
+                                    selected?.let { address ->
+                                        connectSelected(address, results.firstOrNull { it.address == address }?.family)
+                                    }
+                                },
+                            ),
                         )
                     }
-                    Text("${d.rssi} dBm", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                }
-            }
-            if (scanning) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                StatusDot(BmsColors.OffGray, 6.dp)
-                Text("正在搜索…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 9.dp))
-            }
-            }
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                if (canScan && !scanning) TextButton(onClick = {
-                    scope.launch { io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily) }
-                }) { Text("重新扫描") }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("关闭") }
-                    Spacer(Modifier.width(8.dp))
-                    // 高度给到 48dp：iOS 上 40dp 的默认按钮在弹窗底部不容易点中
-                    Button(
-                        onClick = { selected?.let { address -> connectSelected(address,
-                            results.firstOrNull { it.address == address }?.family) } },
-                        enabled = selected != null,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        // 显示要连哪台：选中的行在扫描中会随信号强度移动，写出来更不容易连错。
-                        // 名称截断到 12 字：BLE 广播名最长 31 字符，原样塞进来会把底部按钮行撑破
-                        val fullName = results.firstOrNull { it.address == selected }?.name
-                        val selName = fullName?.let {
-                            if (it.length > 12) it.take(12) + "…" else it
-                        }
-                        Text(if (selName != null) "连接 $selName" else "连接", maxLines = 1)
-                    }
-                }
-            }
-        }
-        }
-    }
-    if (needsFamily) AlertDialog(
-        onDismissRequest = { needsFamily = false },
-        title = { Text("选择设备品牌") },
-        text = {
-            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                Text("这台设备的广播名无法确认品牌，请选择对应协议。", fontSize = 12.sp)
-                io.github.lswlc33.maibms.transport.DeviceFamily.values()
-                    .filter { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }.forEach { family ->
-                        TextButton(onClick = { needsFamily = false; selected?.let { connectSelected(it, family) } }) { Text(family.label) }
-                    }
             }
         },
-        confirmButton = { TextButton(onClick = { needsFamily = false }) { Text("取消") } },
+    )
+    OverlayDialog(
+        show = needsFamily,
+        onDismissRequest = { needsFamily = false },
+        content = {
+            BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(COUITheme.colorScheme.cardBackground)
+                        .padding(18.dp),
+                ) {
+                    CouiText("选择设备品牌", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        CouiText("这台设备的广播名无法确认品牌，请选择对应协议。", fontSize = 12.sp,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                        io.github.lswlc33.maibms.transport.DeviceFamily.values()
+                            .filter { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
+                            .forEach { family ->
+                                CouiTextButton(
+                                    text = family.label,
+                                    onClick = {
+                                        needsFamily = false
+                                        selected?.let { connectSelected(it, family) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                    }
+                    DialogButtonBar(
+                        negative = null,
+                        positive = DialogButtonBarAction("取消", onClick = { needsFamily = false }),
+                    )
+                }
+            }
+        },
     )
 }
 
@@ -549,31 +570,52 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
     val status by MockBms.status.collectAsState()
     val caps by MockBms.caps.collectAsState()
     if (!caps.antDetails) {
-        AlertDialog(
+        OverlayDialog(
+            show = true,
             onDismissRequest = onDismiss,
-            title = { Text("保护与运行状态") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("保护" to status.protectPairs, "告警" to status.alarmPairs, "运行状态" to status.statePairs)
-                        .filter { it.second.isNotEmpty() }.forEach { (title, pairs) ->
-                            Text(title, fontWeight = FontWeight.Bold)
-                            pairs.forEach { (_, text) -> Text(text, fontSize = 12.sp) }
+            content = {
+                BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(COUITheme.colorScheme.cardBackground)
+                            .padding(18.dp),
+                    ) {
+                        CouiText("保护与运行状态", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
+                            color = COUITheme.colorScheme.labelPrimary)
+                        Column(
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                                .padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("保护" to status.protectPairs, "告警" to status.alarmPairs, "运行状态" to status.statePairs)
+                                .filter { it.second.isNotEmpty() }.forEach { (title, pairs) ->
+                                    CouiText(title, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary)
+                                    pairs.forEach { (_, text) -> CouiText(text, fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary) }
+                                }
+                            if (status.protectPairs.isEmpty() && status.alarmPairs.isEmpty() && status.statePairs.isEmpty())
+                                CouiText("设备未报告保护或告警", color = COUITheme.colorScheme.labelSecondary)
                         }
-                    if (status.protectPairs.isEmpty() && status.alarmPairs.isEmpty() && status.statePairs.isEmpty())
-                        Text("设备未报告保护或告警")
+                        DialogButtonBar(
+                            negative = null,
+                            positive = DialogButtonBarAction("知道了", onClick = onDismiss, recommended = true),
+                        )
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } },
         )
         return
     }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    OverlayDialog(
+        show = true,
+        onDismissRequest = onDismiss,
+        content = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = maxHeight).clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surface).padding(18.dp)
+                .background(COUITheme.colorScheme.cardBackground).padding(18.dp)
         ) {
-            Text("告警与保护详情", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+            CouiText("告警与保护详情", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
             Spacer(Modifier.height(8.dp))
             // 加了「运行状态」段后内容会明显变长（状态位常有 3~6 条），这里限高并内部滚动，
             // 否则在小屏 / 大字体档下弹窗底部（含"知道了"按钮）会被推出屏幕
@@ -581,12 +623,12 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
             ) {
             if (!status.hasData) {
-                Text("未连接 · 无数据（连接后显示设备报告的告警与保护）",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                CouiText("未连接 · 无数据（连接后显示设备报告的告警与保护）",
+                    fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.padding(vertical = 10.dp))
             }
             if (status.alarmPairs.isNotEmpty() || (status.hasData && status.alarmList.isNotEmpty())) {
-                Text("普通告警（设备预警）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CouiText("普通告警（设备预警）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelSecondary)
             }
             // 与告警卡同源展示：卡片用 displayAlarmList（含合成的「MOS关」提示），
             // 详情只列真实位（带 bit 号），MOS 关提示按同一条规则补在末尾，两边条数才对得上。
@@ -594,27 +636,27 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
             // 合成提示会说出一件没有依据的事（与"缺数据显示 --"同一条原则）
             val mosHints = if (status.hasData) io.github.lswlc33.maibms.protocol.BitDict.mosClosedHints(
                 status.chMos == "开启", status.disMos == "开启") else emptyList()
-            if (status.hasData && status.alarmPairs.isEmpty()) Text("无普通告警；MOS 关闭是开关状态，不等同于故障。",
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (status.hasData && status.alarmPairs.isEmpty()) CouiText("无普通告警；MOS 关闭是开关状态，不等同于故障。",
+                fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary)
             status.alarmPairs.forEach { (bit, a) ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     // 告警条目圆点对齐官方：橙 #FCB74B（官方 rounddot_WarningMack 素材色）
                     StatusDot(if (isDarkScheme()) BmsColors.WarnDotDark else BmsColors.WarnDot)
-                    Text(a, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                    Text("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CouiText(a, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                    CouiText("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = COUITheme.colorScheme.divider)
             }
             mosHints.forEach { hint ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     StatusDot(BmsColors.OffGray)
-                    Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                    Text("状态", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CouiText(hint, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                    CouiText("状态", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = COUITheme.colorScheme.divider)
             }
             if (status.protectPairs.isNotEmpty()) {
-                Text("保护动作（设备已限制运行）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                CouiText("保护动作（设备已限制运行）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.padding(top = if (status.alarmPairs.isNotEmpty()) 6.dp else 0.dp))
             }
             status.protectPairs.forEach { (bit, p) ->
@@ -622,22 +664,22 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                     // 保护条目圆点对齐官方：绿 #58CA76（官方 rounddot_ProtectMack 素材色，
                     // 红色留给错误/故障语义——保护动作是设备自身的处置，不是系统报错）
                     StatusDot(if (isDarkScheme()) BmsColors.ProtectDotDark else BmsColors.ProtectDot)
-                    Text(p, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                    Text("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CouiText(p, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                    CouiText("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = COUITheme.colorScheme.divider)
             }
             if (status.hasData && status.alarmPairs.isEmpty() && status.protectPairs.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 StatusDot(BmsColors.OffGray)
-                Text("无保护动作", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                Text("u64", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CouiText("无保护动作", fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                CouiText("u64", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
             }
             // ---- 运行状态：以前整段看不到的部分 ----
             // 1) MOS/均衡的状态码：开关读数只说明"开没开"，码值才说明"为什么没开"（MosStateDict）；
             // 2) 告警位域里的状态位（充电器接入 20/21/22、加热 36、防打火 48、调试模式 45…）——
             //    它们既不算告警、又被 stateBits 从告警列表里滤掉，此前界面上没有任何入口。
             if (status.hasData) {
-                Text("运行状态", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                CouiText("运行状态", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.padding(top = 6.dp))
                 // 只列「有话说」的那几项：码值 ≥2 才是断开原因；均衡只在遇到码表外的值时列出
                 // （已知模式卡2 已经在显示，这里重复没意义）
@@ -651,44 +693,44 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                 mosRows.forEach { (label, value) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         StatusDot(BmsColors.IcBlue)
-                        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                        Text(value, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        CouiText(label, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                        CouiText(value, fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = COUITheme.colorScheme.divider)
                 }
                 if (status.statePairs.isEmpty() && mosRows.isEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         StatusDot(BmsColors.OffGray)
-                        Text("无置位的运行状态位", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                        Text("bit 17~52", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        CouiText("无置位的运行状态位", fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                        CouiText("bit 17~52", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                     }
                 }
                 status.statePairs.forEach { (bit, s) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         StatusDot(BmsColors.OkGreen)
-                        Text(s, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f).padding(start = 9.dp))
-                        Text("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        CouiText(s, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
+                        CouiText("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = COUITheme.colorScheme.divider)
                 }
             }
             if (status.hasData) {
                 // 段落标题给显式色：与「普通告警/保护动作/运行状态」各段同款（不写颜色会继承
                 // 调用处的 LocalContentColor，弹窗里曾显出错误颜色——2026-11-04 反馈）
-                Text("安全排查", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                CouiText("安全排查", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.padding(top = 10.dp))
                 safetyChecks(status).forEach { tip ->
-                    Text("• $tip", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    CouiText("• $tip", fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
                         modifier = Modifier.padding(top = 5.dp))
                 }
             }
             }
-            Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.End) {
-                // 从「这里为什么亮」直接跳到设备里存的历史记录（0x13），不用自己找入口
-                if (onOpenLog != null) TextButton(onClick = onOpenLog) { Text("查看历史事件") }
-                Button(onClick = onDismiss) { Text("知道了") }
-            }
+            DialogButtonBar(
+                modifier = Modifier.padding(top = 6.dp),
+                negative = onOpenLog?.let { DialogButtonBarAction("查看历史事件", onClick = it) },
+                positive = DialogButtonBarAction("知道了", onClick = onDismiss, recommended = true),
+            )
         }
         }
-    }
+    })
 }

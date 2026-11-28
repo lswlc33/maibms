@@ -1,14 +1,10 @@
 package io.github.lswlc33.maibms.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -19,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -28,8 +25,17 @@ import androidx.compose.ui.unit.sp
 import io.github.lswlc33.maibms.data.MockBms
 import io.github.lswlc33.maibms.protocol.EventLogCodec
 import io.github.lswlc33.maibms.protocol.EventLogRecord
+import io.github.lswlc33.maibms.protocol.Perm
 import io.github.lswlc33.maibms.transport.LinkState
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CardListGroupScope
+import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
 
 /**
  * 设备历史事件日志页（`0x03`→`0x13`）＋保护动作计数（`0x05`→`0x15`）。
@@ -37,8 +43,8 @@ import kotlinx.coroutines.launch
  * 回答的是「为什么跳保护、什么时候跳的、当时电压电流多少」——这些记录存在设备里，
  * 以前这个 App 一条都读不到。协议与文案依据见 [EventLogCodec]。
  *
- * 用 LazyColumn 而不是 ScreenScaffold 的滚动 Column：设备日志可以翻到上百条，
- * 一次性布局几百行会明显卡（与开发者页日志列表同类的坑）。
+ * 外层使用 COUI Scaffold，事件记录保留 LazyColumn：设备日志可以翻到上百条，
+ * 避免一次性布局数百行；卡片分组使用 COUI Card 与 CardListGroup。
  */
 @Composable
 fun EventLogScreen(
@@ -55,7 +61,7 @@ fun EventLogScreen(
     val status by MockBms.status.collectAsState()
     val link by repo.linkState.collectAsState()
     val connected = link == LinkState.Connected
-    val canRead = io.github.lswlc33.maibms.protocol.Perm.canReadLogs(status.permissionLevel)
+    val canRead = Perm.canReadLogs(status.permissionLevel)
     val scope = rememberCoroutineScope()
     var loadedOnce by remember { mutableStateOf(false) }
 
@@ -68,41 +74,41 @@ fun EventLogScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Spacer(Modifier.height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-            Text(
-                "‹", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.clickable { onBack() }.padding(end = 10.dp),
-            )
-            Text("设备日志", fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.weight(1f))
-            // 刷新：重读计数 + 第一批（不会丢已翻的页，只是回到第一批）
-            Text(
-                if (loading) "读取中…" else "刷新",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                color = if (loading || !connected) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(enabled = connected && !loading) {
+    CouiPageScaffold(
+        title = "设备日志",
+        subtitle = "设备内保存的历史事件与保护动作次数 · 读到一条就长一条",
+        onBack = onBack,
+        topBarStyle = CouiTopBarStyle.Small,
+        wide = isWideWindow(),
+        actions = {
+            CouiTextButton(
+                text = if (loading) "读取中…" else "刷新",
+                enabled = connected && canRead && !loading,
+                colors = ButtonDefaults.textButtonColorsBorderless(),
+                onClick = {
+                    scope.launch {
+                        if (repo.linkState.value != LinkState.Connected ||
+                            !Perm.canReadLogs(MockBms.status.value.permissionLevel) ||
+                            MockBms.eventLogLoading.value
+                        ) return@launch
                         loadedOnce = true
-                        scope.launch { repo.refreshEventLog() }
+                        repo.refreshEventLog()
                     }
-                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                },
             )
-        }
-        Text(
-            "设备内保存的历史事件与保护动作次数 · 读到一条就长一条，序号即设备里的顺序",
-            fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-        )
-        Spacer(Modifier.height(4.dp))
+        },
+    ) { page ->
+        val layoutDirection = LocalLayoutDirection.current
+        val pagePadding = page.contentPadding
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp),
+            modifier = Modifier.fillMaxSize().couiPageScroll(page),
             verticalArrangement = Arrangement.spacedBy(7.dp),
-            contentPadding = PaddingValues(top = 2.dp, bottom = bottomPadding),
+            contentPadding = PaddingValues(
+                start = pagePadding.calculateLeftPadding(layoutDirection) + 12.dp,
+                top = pagePadding.calculateTopPadding(),
+                end = pagePadding.calculateRightPadding(layoutDirection) + 12.dp,
+                bottom = maxOf(pagePadding.calculateBottomPadding(), bottomPadding),
+            ),
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -122,59 +128,67 @@ fun EventLogScreen(
                 }
             }
             item {
-                SectionCard {
-                    SectionHeader("历史事件", tail = if (records.isEmpty()) "0 条" else "${records.size} 条")
-                    if (records.isEmpty()) {
-                        Text(
-                            when {
-                                !connected || !canRead -> "连上设备后在这里显示历史事件"
-                                loading -> "读取中…"
-                                else -> "设备里没有历史记录（部分固件不保存日志，或已用「清除系统日志」清过）"
-                            },
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 4.dp),
+                PreferenceCategory(
+                    title = "历史事件",
+                    insideMargin = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
+                    endWidget = {
+                        CouiText(
+                            text = if (records.isEmpty()) "暂无记录" else "${records.size} 条",
+                            fontSize = COUITheme.textStyles.bodyS.fontSize,
+                            color = COUITheme.colorScheme.labelSecondary,
                         )
-                    } else {
-                        Text(
-                            "时间：≥2020 年按日期显示；否则按设备运行时长显示（固件两种都有，见 docs/08）",
-                            fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 2.dp),
-                        )
+                    },
+                )
+                EventLogGroup {
+                    item(key = "event-log-summary") {
+                        Column(Modifier.padding(16.dp)) {
+                            if (records.isEmpty()) {
+                                CouiText(
+                                    when {
+                                        !connected || !canRead -> "连上设备后在这里显示历史事件"
+                                        loading -> "读取中…"
+                                        else -> "设备里没有历史记录（部分固件不保存日志，或已用「清除系统日志」清过）"
+                                    },
+                                    fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                )
+                            } else {
+                                CouiText(
+                                    "时间：≥2020 年按日期显示；否则按设备运行时长显示（固件两种都有，见 docs/08）",
+                                    fontSize = 9.5.sp, color = COUITheme.colorScheme.labelSecondary,
+                                    modifier = Modifier.padding(bottom = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
             items(records, key = { it.index }) { rec -> EventLogRow(rec) }
             if (records.isNotEmpty()) {
                 item {
-                    SectionCard {
-                        if (atEnd) {
-                            Text(
-                                "已到最早一条 · 共 ${records.size} 条",
-                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Box(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable(enabled = !loading && connected && canRead) {
-                                        scope.launch { repo.loadMoreEventLog() }
-                                    }
-                                    .padding(vertical = 11.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    if (loading) "读取中…" else "加载更早的 ${io.github.lswlc33.maibms.data.BmsRepository.EVENT_LOG_PAGE} 条",
-                                    fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
-                                    color = if (!loading && connected && canRead) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                    EventLogGroup {
+                        item(key = "event-log-pagination") {
+                            Column(Modifier.padding(16.dp)) {
+                                if (atEnd) {
+                                    CouiText(
+                                        "已到最早一条 · 共 ${records.size} 条",
+                                        fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
+                                    )
+                                } else {
+                                    CouiTextButton(
+                                        text = if (loading) "读取中…" else "加载更早的 ${io.github.lswlc33.maibms.data.BmsRepository.EVENT_LOG_PAGE} 条",
+                                        enabled = !loading && connected && canRead,
+                                        onClick = { scope.launch { repo.loadMoreEventLog() } },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                CouiText(
+                                    "清除设备日志 / 清零保护次数：配置 → 控制与工具（都是设备侧操作，不可恢复）",
+                                    fontSize = 9.5.sp, color = COUITheme.colorScheme.labelSecondary,
+                                    modifier = Modifier.padding(top = 6.dp),
                                 )
                             }
                         }
-                        Text(
-                            "清除设备日志 / 清零保护次数：配置 → 控制与工具（都是设备侧操作，不可恢复）",
-                            fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
                     }
                 }
             }
@@ -186,32 +200,32 @@ fun EventLogScreen(
 @Composable
 private fun EventLogRow(rec: EventLogRecord) {
     val accent = when {
-        SEVERE_KEYS.any { rec.eventName.contains(it) } -> BmsColors.BadRed
-        rec.eventName.contains("告警") -> BmsColors.WarnAmber
-        else -> BmsColors.OffGray
+        SEVERE_KEYS.any { rec.eventName.contains(it) } -> COUITheme.colorScheme.error
+        rec.eventName.contains("告警") -> COUITheme.colorScheme.orange
+        else -> COUITheme.colorScheme.labelTertiary
     }
-    SectionCard {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
             Spacer(Modifier.width(7.dp))
-            Text(
+            CouiText(
                 "#${rec.index}", fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = COUITheme.colorScheme.labelSecondary,
             )
             Spacer(Modifier.width(7.dp))
-            Text(
+            CouiText(
                 rec.eventName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f),
+                color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f),
             )
-            Text(
+            CouiText(
                 rec.timeText, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = COUITheme.colorScheme.labelSecondary,
             )
         }
         if (rec.items.isNotEmpty()) {
-            Text(
+            CouiText(
                 rec.items.joinToString(" · ") { "${it.name} ${it.value}" },
-                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.5.sp, color = COUITheme.colorScheme.labelSecondary,
                 modifier = Modifier.padding(top = 4.dp, start = 14.dp),
             )
         }
@@ -221,35 +235,40 @@ private fun EventLogRow(rec: EventLogRecord) {
 /** 保护动作计数（20 项，顺序见 EventLogCodec.counterNames）；循环次数单独高亮 */
 @Composable
 private fun ProtectCounterCard(counters: List<Int>) {
-    SectionCard {
-        SectionHeader("保护动作次数", tail = "设备累计")
-        val names = EventLogCodec.counterNames
+    Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+        CardListGroup {
+            item {
+                Column(Modifier.padding(16.dp)) {
+                    CouiText("保护动作次数", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary)
+                    val names = EventLogCodec.counterNames
         val rows = counters.indices.chunked(2)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            rows.forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { i ->
-                        val cycle = i == EventLogCodec.CYCLE_COUNTER_INDEX
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Text(
-                                names.getOrNull(i) ?: "计数 $i",
-                                fontSize = 10.sp,
-                                fontWeight = if (cycle) FontWeight.Bold else FontWeight.Normal,
-                                color = if (cycle) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                counters[i].toString(),
-                                fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { i ->
+                                    val cycle = i == EventLogCodec.CYCLE_COUNTER_INDEX
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        CouiText(
+                                            names.getOrNull(i) ?: "计数 $i",
+                                            fontSize = 10.sp,
+                                            fontWeight = if (cycle) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (cycle) COUITheme.colorScheme.primary
+                                                    else COUITheme.colorScheme.labelSecondary,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        CouiText(
+                                            counters[i].toString(),
+                                            fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+                                            color = COUITheme.colorScheme.labelPrimary,
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
-                    // 奇数项时右侧留空，保持两列对齐
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -257,3 +276,12 @@ private fun ProtectCounterCard(counters: List<Int>) {
 }
 
 private val SEVERE_KEYS = listOf("保护", "异常", "失联", "故障", "失败", "超限", "短路")
+
+
+/** COUI 卡片列表容器；内部事件数据行仍由专用密集布局渲染。 */
+@Composable
+private fun EventLogGroup(content: CardListGroupScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+        CardListGroup(content = content)
+    }
+}

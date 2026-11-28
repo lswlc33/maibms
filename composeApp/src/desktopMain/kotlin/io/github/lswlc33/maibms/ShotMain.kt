@@ -1,26 +1,51 @@
 // 离屏截图工具（QA 专用，不进 APK）：把真实 App 组合渲染成 PNG，不弹窗口、不需要显示器。
-// 用法：./gradlew :composeApp:shot   ->  build/shots/*.png
+// 用法：./gradlew :composeApp:shot   ->  build/shots/seeded/run-*/*.png
 //      SHOT_SIZE=360  -> 再按 360x640dp（MI6 窄屏）渲一套，文件名带 -360 后缀
 //      SHOT_UI_SCALE=1.3 -> 按「界面大小」档位渲染（文件名带 -s130 后缀），用来复核四档排版
-// 桌面端没有 BLE 后端，默认渲染「未连接」空态；需要看有数据的界面时用 seed=1：
+// 默认用样例数据；SHOT_SEED=0 渲染无真实 BLE 的离线状态，输出到 build/shots/offline/run-*。
 // 按 docs/05 的布局拼一帧协议合法的 20S 三元锂实时数据（数值取自真机实测），
 // 走 FrameParser → RealtimeDecoder → MockBms 这条与真机完全相同的解码/回填路径。
 package io.github.lswlc33.maibms
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import io.github.lswlc33.maibms.data.MockBms
+import io.github.lswlc33.maibms.data.AppStore
+import io.github.lswlc33.maibms.data.Bms
+import io.github.lswlc33.maibms.data.BmsLog
+import io.github.lswlc33.maibms.data.DeviceCapabilities
+import io.github.lswlc33.maibms.data.DeviceProfiles
+import io.github.lswlc33.maibms.data.SnapshotCodec
+import io.github.lswlc33.maibms.data.UiPreview
+import io.github.lswlc33.maibms.protocol.board.BoardSetting
+import io.github.lswlc33.maibms.transport.BleChannel
+import io.github.lswlc33.maibms.transport.BmsTransport
+import io.github.lswlc33.maibms.transport.DeviceFamily
+import io.github.lswlc33.maibms.transport.LinkState
+import io.github.lswlc33.maibms.transport.ScanDevice
 import io.github.lswlc33.maibms.ui.App
 import io.github.lswlc33.maibms.ui.DialogKind
 import io.github.lswlc33.maibms.ui.Route
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import io.github.lswlc33.maibms.protocol.Frame
 import io.github.lswlc33.maibms.protocol.FrameParser
 import io.github.lswlc33.maibms.protocol.Proto
 import io.github.lswlc33.maibms.protocol.RealtimeDecoder
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
+import java.nio.file.Files
+import javax.imageio.ImageIO
 
 /** 默认 411x914 dp（主流安卓机），density 2 -> 822x1828 px；可用 SHOT_SIZE 切窄屏档 */
 private var shotW = 411
@@ -97,29 +122,40 @@ private fun seedFrame(
  * 而写权限指示（可编辑/只读/权限不足）恰恰要按连接态区分 —— 截图里必须能看出真机上会长什么样。
  * 只报告链路状态，不产生任何应答，seed 进去的数据不会被覆盖。
  */
-private class ShotTransport : io.github.lswlc33.maibms.transport.BmsTransport {
-    private val _link = kotlinx.coroutines.flow.MutableStateFlow(io.github.lswlc33.maibms.transport.LinkState.Idle)
-    override val linkState: kotlinx.coroutines.flow.StateFlow<io.github.lswlc33.maibms.transport.LinkState> = _link
-    private val _incoming = kotlinx.coroutines.flow.MutableSharedFlow<ByteArray>(extraBufferCapacity = 4)
-    override val incoming: kotlinx.coroutines.flow.SharedFlow<ByteArray> = _incoming
+private class ShotTransport : BmsTransport {
+    override val linkState = MutableStateFlow(LinkState.Idle)
+    override val incoming = MutableSharedFlow<ByteArray>()
     override val supportsScan: Boolean get() = false
-    // 通信通道页的截图态：模拟"这块硬件有备用通道、当前正跑在备用 A 上"
-    override val activeChannel = kotlinx.coroutines.flow.MutableStateFlow<io.github.lswlc33.maibms.transport.BleChannel?>(
-        io.github.lswlc33.maibms.transport.BleChannel.BackupA
-    )
-    override val availableChannels = kotlinx.coroutines.flow.MutableStateFlow(
-        listOf(
-            io.github.lswlc33.maibms.transport.BleChannel.Default,
-            io.github.lswlc33.maibms.transport.BleChannel.BackupA,
-            io.github.lswlc33.maibms.transport.BleChannel.BackupB,
-        )
-    )
+    override val activeChannel = MutableStateFlow<BleChannel?>(null)
+    override val availableChannels = MutableStateFlow<List<BleChannel>>(emptyList())
     override val supportsChannelSwitch: Boolean get() = true
-    override suspend fun connect(address: String?) { _link.value = io.github.lswlc33.maibms.transport.LinkState.Connected }
-    override suspend fun disconnect() { _link.value = io.github.lswlc33.maibms.transport.LinkState.Disconnected }
-    override suspend fun write(frame: ByteArray) { /* 静默：截图不依赖设备应答 */ }
-    override suspend fun scan(onFound: (io.github.lswlc33.maibms.transport.ScanDevice) -> Unit) {}
+
+    override suspend fun connect(address: String?) {
+        // 通信通道截图：模拟备用通道可用、当前使用备用 A。
+        activeChannel.value = BleChannel.BackupA
+        availableChannels.value = listOf(BleChannel.Default, BleChannel.BackupA, BleChannel.BackupB)
+        linkState.value = LinkState.Connected
+    }
+
+    override suspend fun disconnect() {
+        activeChannel.value = null
+        availableChannels.value = emptyList()
+        linkState.value = LinkState.Idle
+    }
+
+    override suspend fun write(frame: ByteArray) { /* 静默：不回灌帧，也不触发自动快照 */ }
+    override suspend fun scan(onFound: (ScanDevice) -> Unit) {}
+
+    /** 等仓库的异步收集器追上当前场景，不能把 transport 已更新当作页面已更新。 */
+    suspend fun awaitRepositoryState(expectedLink: LinkState) = withTimeout(3_000L) {
+        val repo = Bms.repository
+        repo.linkState.first { it == expectedLink }
+        repo.activeChannel.first { it == activeChannel.value }
+        repo.availableChannels.first { it == availableChannels.value }
+    }
 }
+
+private const val SHOT_ADDRESS = "F9:99:1B:2B:1B:70"
 
 /** 参数区/身份区取真机读回值（0x02 分块读的实测结果） */
 private fun seedParamsAndIdentity() {
@@ -149,14 +185,10 @@ private fun seedParamsAndIdentity() {
 }
 
 /** 注入两拍（略有差异）以便趋势图能成线 */
-private fun seedUi() {
-    // 先启动收集器，再明确以 ANT 连接；App() 后续重复 start() 不会清掉截图数据。
-    io.github.lswlc33.maibms.data.Bms.repository.setRealTransport(ShotTransport())
-    io.github.lswlc33.maibms.data.AppStore.autoReconnect = false
-    io.github.lswlc33.maibms.data.Bms.repository.start()
-    kotlinx.coroutines.runBlocking {
-        io.github.lswlc33.maibms.data.Bms.repository.connectTo("F9:99:1B:2B:1B:70", io.github.lswlc33.maibms.transport.DeviceFamily.Ant)
-    }
+private suspend fun seedUi(transport: ShotTransport) {
+    Bms.repository.connectTo(SHOT_ADDRESS, DeviceFamily.Ant)
+    transport.awaitRepositoryState(LinkState.Connected)
+    MockBms.usingRealBle.value = true
     seedParamsAndIdentity()
     // 第二拍把功率抬到 1.5kW（电流 17.6A 与 85.24V 自洽）：1 档满格 + 2 档半格，一屏看到已走/正在走/未走三种格子。
     // 剩余时间同样按当拍电流换算：待机拍放真机实测值（10584min），放电拍 113Ah÷17.6A≈384min。
@@ -241,9 +273,54 @@ private class Shot(
     /** 弹窗要在**灌数据之后**才构造（参数条目里的当前值来自 liveParams），所以用 lambda 而不是直接给值 */
     val dialog: () -> DialogKind? = { null },
     val prelude: () -> Unit = {},
+    val fixture: Fixture? = null,
 )
 
+private enum class Fixture { SavedSnapshot, ReadOnlyBoard, ParamEditChanged }
+
+private const val QA_SNAPSHOT_ID = 1_800_000_000_001L
+
+private suspend fun installFixture(fixture: Fixture) = when (fixture) {
+    Fixture.SavedSnapshot -> {
+        val snapshot = UiPreview.snapshot().copy(
+            id = QA_SNAPSHOT_ID,
+            deviceAddress = null,
+            deviceName = "QA 合成快照（非实测）",
+            timeLabel = "11-28 12:00",
+        )
+        AppStore.saveSnapshotJson(snapshot.id, SnapshotCodec.encode(snapshot))
+        check(AppStore.loadSnapshots().any { it == snapshot }) { "合成快照未进入快照存储" }
+    }
+    Fixture.ReadOnlyBoard -> {
+        val snapshot = UiPreview.snapshot().copy(
+            deviceAddress = null,
+            deviceName = "QA 合成只读板（非实测）",
+            family = DeviceFamily.Jbd,
+            capabilities = DeviceCapabilities.Jbd,
+            liveParams = emptyMap(),
+            identity = emptyMap(),
+            boardSettings = listOf(
+                BoardSetting("qa_source", "数据来源", "QA 合成样例（非实测）"),
+                BoardSetting("qa_version", "固件版本", "QA-1.0"),
+                BoardSetting("qa_cells", "电池串数", "20", "串", "电池参数"),
+                BoardSetting("qa_capacity", "标称容量", "114.0", "Ah", "电池参数"),
+                BoardSetting("qa_voltage", "总电压", "75.52", "V", "实时状态"),
+                BoardSetting("qa_soc", "剩余电量", "76", "%", "实时状态"),
+            ),
+        )
+        Bms.repository.enterPreview(snapshot)
+        check(MockBms.boardSettings.value == snapshot.boardSettings && Bms.repository.previewActive.value) {
+            "合成只读板未进入快照预览"
+        }
+    }
+    Fixture.ParamEditChanged -> Unit
+}
+
 private val withData = System.getenv("SHOT_SEED") != "0"   // 默认带数据（QA 看布局用）
+private val parameterGroupShots = io.github.lswlc33.maibms.protocol.ParamTable.groups.indices
+    .filter { it != 0 && it != 4 }
+    .map { index -> Shot("param-group-${index + 1}", dark = false, route = Route.ParamGroup(index)) } +
+    Shot("param-group-5", dark = false, route = Route.ParamGroup(4))
 
 private val shots = listOf(
     Shot("01-dash-light", dark = false),
@@ -272,6 +349,7 @@ private val shots = listOf(
     Shot("14-dialog-confirm", dark = true, dialog = { DialogKind.ControlConfirm(io.github.lswlc33.maibms.protocol.ControlCmd.FORCE_CHARGE) }),
     // 高危确认：需输入「确认」才可执行（恢复出厂/关机/蓝牙关闭这一类）
     Shot("14b-dialog-danger", dark = true, dialog = { DialogKind.ControlConfirm(io.github.lswlc33.maibms.protocol.ControlCmd.FACTORY_RESET) }),
+    Shot("14c-dialog-danger-light", dark = false, dialog = { DialogKind.ControlConfirm(io.github.lswlc33.maibms.protocol.ControlCmd.FACTORY_RESET) }),
     Shot("15-dialog-perm", dark = true, dialog = { DialogKind.PermLevels }),
     Shot("17-config-light", dark = false, route = Route.Config),
     Shot("18-settings-light", dark = false, route = Route.Settings),
@@ -280,6 +358,25 @@ private val shots = listOf(
     // 设备日志页（0x13 / 0x15）：事件列表 + 保护动作计数
     Shot("21-eventlog", dark = true, route = Route.EventLogs, prelude = { MockBms.applyPermission(3) }),
     Shot("22-eventlog-light", dark = false, route = Route.EventLogs, prelude = { MockBms.applyPermission(3) }),
+    Shot("23-devices", dark = false, route = Route.Devices),
+    Shot("24-devices-dark", dark = true, route = Route.Devices),
+    Shot("25-snapshots", dark = false, route = Route.Snapshots),
+    Shot("26-snapshots-dark", dark = true, route = Route.Snapshots),
+    Shot("27-readonly-board", dark = false, route = Route.ReadOnlyBoardSettings),
+    Shot("28-readonly-board-dark", dark = true, route = Route.ReadOnlyBoardSettings),
+) + parameterGroupShots
+
+private val fixtureShots = listOf(
+    Shot("qa-synthetic-snapshot-light", dark = false, route = Route.Snapshots, fixture = Fixture.SavedSnapshot),
+    Shot("qa-synthetic-snapshot-dark", dark = true, route = Route.Snapshots, fixture = Fixture.SavedSnapshot),
+    Shot("qa-synthetic-readonly-light", dark = false, route = Route.ReadOnlyBoardSettings, fixture = Fixture.ReadOnlyBoard),
+    Shot("qa-synthetic-readonly-dark", dark = true, route = Route.ReadOnlyBoardSettings, fixture = Fixture.ReadOnlyBoard),
+    Shot("qa-param-edit-enabled-dark", dark = true, route = Route.ParamGroup(0),
+        prelude = { MockBms.applyPermission(3) },
+        dialog = { DialogKind.ParamEdit(paramItem("单体过压保护电压")) }, fixture = Fixture.ParamEditChanged),
+    Shot("qa-param-edit-enabled-light", dark = false, route = Route.ParamGroup(0),
+        prelude = { MockBms.applyPermission(3) },
+        dialog = { DialogKind.ParamEdit(paramItem("单体过压保护电压")) }, fixture = Fixture.ParamEditChanged),
 )
 
 /** 截图里用的参数条目：直接按 ParamTable 的定义与当前 seed 数据构造（与界面同一条路径） */
@@ -305,32 +402,104 @@ private fun seedGaugePrefs() {
     io.github.lswlc33.maibms.data.AppStore.powerGaugeEnabled = true
 }
 
+private suspend fun resetScene(transport: ShotTransport) {
+    val repo = Bms.repository
+    // 先停仓库任务，再清数据。样例帧只走本地解码，断开不会触发自动记录。
+    repo.disconnect()
+    transport.awaitRepositoryState(LinkState.Idle)
+    repo.exitPreview()
+    MockBms.clearForRealDevice()
+    MockBms.applyPermission(0)
+    MockBms.usingRealBle.value = false
+    if (MockBms.savedAddress == SHOT_ADDRESS) MockBms.savedAddress = null
+    if (AppStore.savedAddress == SHOT_ADDRESS) {
+        AppStore.savedAddress = null
+        AppStore.savedDeviceName = null
+        DeviceProfiles.remove(SHOT_ADDRESS)
+    }
+    BmsLog.clear()
+}
+
+private suspend fun shoot(shot: Shot, outDir: File, transport: ShotTransport) {
+    resetScene(transport)
+    try {
+        if ((withData && shot.fixture == null) || shot.fixture == Fixture.ParamEditChanged) {
+            seedUi(transport)
+            check(MockBms.status.value.hasData) { "样例实时数据未进入 UI" }
+        }
+        seedGaugePrefs()
+        shot.prelude()
+        if (shot.fixture == Fixture.ReadOnlyBoard) installFixture(Fixture.ReadOnlyBoard)
+        renderShot(shot, outDir)
+    } finally {
+        if (shot.fixture == Fixture.SavedSnapshot) AppStore.deleteSnapshot(QA_SNAPSHOT_ID)
+        resetScene(transport)
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
-private fun shoot(shot: Shot, outDir: File) {
-    if (withData) runCatching { seedUi() }.onFailure { println("seed failed: $it") }
-    seedGaugePrefs()
-    shot.prelude()
+private suspend fun renderShot(shot: Shot, outDir: File) {
+    var presentedRoute: Route? = null
     val scene = ImageComposeScene(
         width = (shotW * DENSITY).toInt(),
         height = (shotH * DENSITY).toInt(),
         density = Density(DENSITY),
         coroutineContext = Dispatchers.Unconfined,
     ) {
-        App(deepLink = shot.route, deepDialog = shot.dialog(), forceDark = shot.dark)
+        App(deepLink = shot.route, deepDialog = shot.dialog(), forceDark = shot.dark,
+            onRoutePresented = { presentedRoute = it })
     }
     try {
         var t = 0L
-        repeat(8) {
-            t += 16_000_000L
-            scene.render(t)
-            Thread.sleep(30)
+        fun settle(frames: Int = 24) {
+            repeat(frames) {
+                t += 16_000_000L
+                scene.render(t).close()
+                Thread.sleep(16)
+            }
         }
-        val img = scene.render(t)
-        val data = img.encodeToData(EncodedImageFormat.PNG, 100) ?: error("PNG encode failed")
-        File(outDir, "${shot.name}$shotSuffix.png").writeBytes(data.bytes)
+        fun SemanticsNode.descendants(): Sequence<SemanticsNode> = sequenceOf(this) + children.asSequence().flatMap { it.descendants() }
+        fun nodes() = scene.semanticsOwners.asSequence().flatMap { it.unmergedRootSemanticsNode.descendants() }
+        fun hasText(text: String) = nodes().any { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { text in it.text } == true
+        }
+        fun saveButtonDisabled(): Boolean {
+            val button = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-save" }
+            return SemanticsProperties.Disabled in button.config
+        }
+        settle()
+        when (shot.fixture) {
+            Fixture.SavedSnapshot -> {
+                check(!hasText("QA 合成快照")) { "写入前已有合成快照" }
+                // 保持页面打开，验证新记录无需重新进入页面即可出现。
+                installFixture(Fixture.SavedSnapshot)
+                settle(8)
+                check(hasText("QA 合成快照")) { "已打开的快照页未接收新记录" }
+            }
+            Fixture.ParamEditChanged -> {
+                check(saveButtonDisabled()) { "未改值时保存按钮应禁用" }
+                val edit = nodes().firstNotNullOf { it.config.getOrNull(SemanticsActions.SetText)?.action }
+                check(edit(AnnotatedString("4.290"))) { "QA 无法填写参数输入" }
+                settle(8)
+                check(!saveButtonDisabled() && hasText("实际写入 4.290")) { "合法改值后保存按钮未启用" }
+                // 不点击保存；此场景仅复核预览值和按钮文字。
+            }
+            else -> Unit
+        }
+        if (withData && shot.name == "04b-param-edit") check(saveButtonDisabled())
+        check(presentedRoute == shot.route) { "Expected ${shot.route}, presented $presentedRoute" }
+        val file = File(outDir, "${shot.name}$shotSuffix.png")
+        scene.render(t).use { img ->
+            val data = img.encodeToData(EncodedImageFormat.PNG, 100) ?: error("PNG encode failed")
+            data.use { file.writeBytes(it.bytes) }
+        }
+        val decoded = ImageIO.read(file) ?: error("PNG decode failed: $file")
+        check(decoded.width == (shotW * DENSITY).toInt() && decoded.height == (shotH * DENSITY).toInt()) {
+            "PNG dimensions do not match the requested viewport: $file"
+        }
         println("shot: ${shot.name}$shotSuffix.png")
     } catch (e: Throwable) {
-        println("shot FAILED ${shot.name}: ${e::class.simpleName}: ${e.message}")
+        throw IllegalStateException("shot FAILED ${shot.name}", e)
     } finally {
         scene.close()
     }
@@ -353,14 +522,33 @@ fun main(args: Array<String>) {
             }
         }
     }
-    val outDir = File(args.firstOrNull() ?: "build/shots").apply { mkdirs() }
+    val fixturesOnly = System.getenv("SHOT_FIXTURES") == "1"
+    val baseDir = File(args.firstOrNull() ?: "build/shots", when {
+        fixturesOnly -> "synthetic-fixtures"
+        withData -> "seeded"
+        else -> "offline"
+    })
     // 界面大小档位（可选）：复核「小/标准/大/特大」四档排版用；文件名带 -s<百分比>，
     // 不设则标准档——不设时绝不覆盖带档位后缀的图，避免把放大后的排版当成标准档
     System.getenv("SHOT_UI_SCALE")?.toFloatOrNull()?.takeIf { it != 1f }?.let { s ->
         io.github.lswlc33.maibms.ui.setUiScale(s)
         shotSuffix += "-s" + (s * 100).toInt()
     }
-    val only = args.drop(1)
-    shots.filter { only.isEmpty() || it.name in only }.forEach { shoot(it, outDir) }
-    println("done -> ${outDir.absolutePath}")
+    val only = args.drop(1) + System.getenv("SHOT_SCENES").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
+    val suite = if (fixturesOnly) fixtureShots else shots
+    val unknown = only.toSet() - suite.map { it.name }.toSet()
+    require(unknown.isEmpty()) { "Unknown screenshot scenarios: $unknown" }
+    val selected = suite.filter { only.isEmpty() || it.name in only }
+    check(baseDir.isDirectory || baseDir.mkdirs()) { "Cannot create $baseDir" }
+    val outDir = Files.createTempDirectory(baseDir.toPath(), "run-").toFile()
+    println("expected PNGs: ${selected.size} -> ${outDir.absolutePath}")
+    // start() 只装配一次收集器，整个 runner 使用同一份传输；App() 内重复 start() 无副作用。
+    val transport = ShotTransport()
+    AppStore.autoReconnect = false
+    Bms.repository.setRealTransport(transport)
+    Bms.repository.start()
+    runBlocking { selected.forEach { shoot(it, outDir, transport) } }
+    val expectedNames = selected.map { "${it.name}$shotSuffix.png" }.toSet()
+    check(outDir.list()?.toSet() == expectedNames) { "Screenshot set does not match the expected scenarios" }
+    println("done: ${expectedNames.size}/${selected.size} PNGs -> ${outDir.absolutePath}")
 }

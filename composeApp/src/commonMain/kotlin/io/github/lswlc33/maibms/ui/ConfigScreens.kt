@@ -8,11 +8,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +30,65 @@ import io.github.lswlc33.maibms.protocol.ResultCodes
 import io.github.lswlc33.maibms.protocol.WriteAccess
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
+import io.github.suqi8.coui.kmp.basic.Button as CouiButton
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults as CouiButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CardListGroupScope
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
+import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
+
+@Composable
+private fun ConfigCouiSection(
+    title: String? = null,
+    tail: String? = null,
+    content: CardListGroupScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        if (title != null) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SectionHeader(title, tail) }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            CardListGroup(content = content)
+        }
+    }
+}
+
+private fun CardListGroupScope.configArrow(
+    key: String,
+    title: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    item(key = key) {
+        ArrowPreference(title = title, enabled = enabled, onClick = onClick)
+    }
+}
+
+private fun CardListGroupScope.controlCommandPreference(
+    title: String,
+    cmd: Int,
+    fire: (Int) -> Boolean,
+    danger: Boolean = false,
+) {
+    item(key = cmd) {
+        ArrowPreference(
+            title = title,
+            titleColor = BasicComponentDefaults.titleColor(
+                color = if (danger) COUITheme.colorScheme.error else COUITheme.colorScheme.labelPrimary,
+            ),
+            // 只读或忙时仍可点，由 fire 说明拒绝原因，不进入命令确认。
+            onClick = { fire(cmd) },
+        )
+    }
+}
 
 /* ---------- S05 配置主页 ---------- */
 
@@ -81,28 +142,24 @@ fun ConfigHomeScreen(
                 kind = "warn", action = "去校验", onAction = onOpenPerm,
             )
         }
-        SectionCard {
-            SectionHeader("控制与工具", tail = "51/xx")
-            SettingRow(title = "MOS 开关 / 强制充电", trailing = { Chevron() }, onClick = onOpenTools)
-            SettingRow(title = "化学体系预设", trailing = { Chevron() }, onClick = onOpenTools)
-            SettingRow(title = "清零 / 蓝牙 / 恢复出厂", danger = true, trailing = { Chevron() }, onClick = onOpenTools)
+        ConfigCouiSection("控制与工具") {
+            configArrow(key = "tools-mos", title = "MOS 开关 / 强制充电", onClick = onOpenTools)
+            configArrow(key = "tools-chemistry", title = "化学体系预设", onClick = onOpenTools)
+            configArrow(key = "tools-reset", title = "清零 / 蓝牙 / 恢复出厂", onClick = onOpenTools)
         }
-        SectionCard {
-            SectionHeader("保护参数", tail = "0x02")
+        ConfigCouiSection("保护参数", "4 组") {
             ParamTable.groups.take(4).forEachIndexed { i, g ->
-                SettingRow(title = g.first, trailing = { Chevron() }, onClick = { onOpenGroup(i) })
+                configArrow(key = "protect-$i", title = g.first, onClick = { onOpenGroup(i) })
             }
         }
-        SectionCard {
-            SectionHeader("电池组与系统", tail = "152~374")
+        ConfigCouiSection("电池组与系统", "2 组") {
             ParamTable.groups.take(6).drop(4).forEachIndexed { i, g ->
-                SettingRow(title = g.first, trailing = { Chevron() }, onClick = { onOpenGroup(i + 4) })
+                configArrow(key = "system-$i", title = g.first, onClick = { onOpenGroup(i + 4) })
             }
         }
-        SectionCard {
-            SectionHeader("其他与厂家参数", tail = "378~706")
+        ConfigCouiSection("其他与厂家参数", "2 组") {
             ParamTable.groups.drop(6).forEachIndexed { i, g ->
-                SettingRow(title = g.first, trailing = { Chevron() }, onClick = { onOpenGroup(i + 6) })
+                configArrow(key = "other-$i", title = g.first, onClick = { onOpenGroup(i + 6) })
             }
         }
     }
@@ -160,20 +217,23 @@ fun ParamGroupScreen(
         else if (!connected) {
             InfoBanner("未连接保护板，当前显示的是本机缓存（无数据则为 --）", kind = "warn", action = "连接设备", onAction = onConnect)
         }
-        SectionCard {
+        ConfigCouiSection {
             defs.forEach { d ->
-                val it = itemOf(d)
-                // 无单位的参数（屏蔽位、编码值）不要留尾随空格
-                val shown = if (d.unit.isBlank()) it.value else "${it.value} ${d.unit}"
-                // 只读权限下不灰显（值仍要看），点开是预览弹窗；只读参数额外挂个「只读」小标
-                SettingRow(
-                    title = d.name,
-                    inlineValue = shown,
-                    trailing = { if (d.readOnly) Text("只读", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    onClick = { onEdit(it) },
-                )
+                item(key = d.addr) {
+                    val param = itemOf(d)
+                    val shown = if (d.unit.isBlank()) param.value else "${param.value} ${d.unit}"
+                    // 编辑和只读预览共用入口；只读参数仍可点开查看。
+                    BasicComponent(
+                        title = d.name,
+                        summary = if (d.readOnly) "只读" else null,
+                        endActions = { CouiText(shown, color = COUITheme.colorScheme.labelSecondary) },
+                        onClick = { onEdit(param) },
+                    )
+                }
             }
-            if (defs.isEmpty()) SettingRow(title = "该分组暂未定义条目")
+            if (defs.isEmpty()) {
+                item(key = "empty") { BasicComponent(title = "该分组暂未定义条目") }
+            }
         }
         val writeCode by MockBms.lastWriteResult.collectAsState()
         val writeDetail by MockBms.lastWriteDetail.collectAsState()
@@ -278,8 +338,7 @@ fun ControlToolsScreen(
         if (busy) InfoBanner("正在提交修改，请等待设备确认…", kind = "info")
         else if (connected && !hasData) InfoBanner("尚未收到实时数据 · 开关状态未知，暂不可切换", kind = "info")
         deniedNote?.let { InfoBanner(it, kind = "warn") }
-        SectionCard {
-            SectionHeader("开关控制", tail = "51/1·3·4·6·13·14·52")
+        ConfigCouiSection("开关控制", tail = "设备回执确认") {
             // 开关做小了，整行也做成可点，触摸目标才够（点哪都能切）。
             // 只读时不能只翻本地开关：设备没收到命令，界面却变了（实时帧下一拍会把它拨回来）
             // 本地开关不乐观翻转：fire 只负责弹确认，真正的状态变化由设备 0x61 结果 +
@@ -293,48 +352,55 @@ fun ControlToolsScreen(
             val toggleBalance: (Boolean) -> Unit = { on ->
                 fire(if (on) ControlCmd.BALANCE_ON else ControlCmd.BALANCE_OFF)
             }
-            SwitchSettingRow("充电开关", chargeOn, toggleEnabled, unknown = !hasData, onChange = toggleCharge)
-            SwitchSettingRow("放电开关", dischargeOn, toggleEnabled, unknown = !hasData, onChange = toggleDischarge)
-            SwitchSettingRow("均衡开关", balanceOn, toggleEnabled, unknown = !hasData, onChange = toggleBalance)
-            SettingRow(title = "强制开启充电", trailing = { Chevron() }, onClick = { fire(ControlCmd.FORCE_CHARGE) })
+            item(key = "charge-switch") {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SwitchSettingRow("充电开关", chargeOn, toggleEnabled, unknown = !hasData, onChange = toggleCharge)
+                }
+            }
+            item(key = "discharge-switch") {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SwitchSettingRow("放电开关", dischargeOn, toggleEnabled, unknown = !hasData, onChange = toggleDischarge)
+                }
+            }
+            item(key = "balance-switch") {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    SwitchSettingRow("均衡开关", balanceOn, toggleEnabled, unknown = !hasData, onChange = toggleBalance)
+                }
+            }
+            controlCommandPreference("强制开启充电", ControlCmd.FORCE_CHARGE, fire)
         }
-        SectionCard {
-            // 预设是整片重写保护阈值，改完必须保存才生效
-            SectionHeader("化学体系预设", tail = "51/38·39·40·53 · 覆盖保护阈值")
-            SettingRow(title = "钛锂预设", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.PRESET_TITANATE) })
-            SettingRow(title = "三元预设", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.PRESET_TERNARY) })
-            SettingRow(title = "铁锂预设", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.PRESET_LIFEPO4) })
-            SettingRow(title = "钠电预设", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.PRESET_SODIUM) })
+        // 预设是整片重写保护阈值，改完必须保存才生效
+        ConfigCouiSection("化学体系预设", tail = "整片覆盖阈值") {
+            controlCommandPreference("钛锂预设", ControlCmd.PRESET_TITANATE, fire, danger = true)
+            controlCommandPreference("三元预设", ControlCmd.PRESET_TERNARY, fire, danger = true)
+            controlCommandPreference("铁锂预设", ControlCmd.PRESET_LIFEPO4, fire, danger = true)
+            controlCommandPreference("钠电预设", ControlCmd.PRESET_SODIUM, fire, danger = true)
         }
-        SectionCard {
-            SectionHeader("校准与维护", tail = "51/7·8·9·30·31")
-            SettingRow(title = "保存应用参数", trailing = { Chevron() }, onClick = { fire(ControlCmd.SAVE_PARAMS) })
-            SettingRow(title = "电流归零", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CURRENT_ZERO) })
-            SettingRow(title = "重启系统", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.RESTART) })
-            SettingRow(title = "蜂鸣器开", trailing = { Chevron() }, onClick = { fire(ControlCmd.BUZZER_ON) })
-            SettingRow(title = "蜂鸣器关", trailing = { Chevron() }, onClick = { fire(ControlCmd.BUZZER_OFF) })
+        ConfigCouiSection("校准与维护") {
+            controlCommandPreference("保存应用参数", ControlCmd.SAVE_PARAMS, fire)
+            controlCommandPreference("电流归零", ControlCmd.CURRENT_ZERO, fire, danger = true)
+            controlCommandPreference("重启系统", ControlCmd.RESTART, fire, danger = true)
+            controlCommandPreference("蜂鸣器开", ControlCmd.BUZZER_ON, fire)
+            controlCommandPreference("蜂鸣器关", ControlCmd.BUZZER_OFF, fire)
         }
-        SectionCard {
-            SectionHeader("清零类操作", tail = "51/15·32~37 · 数据不可恢复")
-            SettingRow(title = "清除系统日志", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_LOG) })
-            SettingRow(title = "清总放电容量", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_DISCHARGE_CAP) })
-            SettingRow(title = "清总充电容量", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_CHARGE_CAP) })
-            SettingRow(title = "清总放电时间", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_DISCHARGE_TIME) })
-            SettingRow(title = "清总充电时间", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_CHARGE_TIME) })
-            SettingRow(title = "清零运行时间", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_RUNTIME) })
-            SettingRow(title = "清零保护次数", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.CLEAR_PROTECT_COUNT) })
+        ConfigCouiSection("清零类操作", tail = "数据不可恢复") {
+            controlCommandPreference("清除系统日志", ControlCmd.CLEAR_LOG, fire, danger = true)
+            controlCommandPreference("清总放电容量", ControlCmd.CLEAR_DISCHARGE_CAP, fire, danger = true)
+            controlCommandPreference("清总充电容量", ControlCmd.CLEAR_CHARGE_CAP, fire, danger = true)
+            controlCommandPreference("清总放电时间", ControlCmd.CLEAR_DISCHARGE_TIME, fire, danger = true)
+            controlCommandPreference("清总充电时间", ControlCmd.CLEAR_CHARGE_TIME, fire, danger = true)
+            controlCommandPreference("清零运行时间", ControlCmd.CLEAR_RUNTIME, fire, danger = true)
+            controlCommandPreference("清零保护次数", ControlCmd.CLEAR_PROTECT_COUNT, fire, danger = true)
         }
-        SectionCard {
-            SectionHeader("蓝牙", tail = "51/16·28·29")
-            SettingRow(title = "蓝牙初始化", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.BT_INIT) })
-            SettingRow(title = "蓝牙打开", trailing = { Chevron() }, onClick = { fire(ControlCmd.BT_OPEN) })
-            SettingRow(title = "蓝牙关闭", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.BT_CLOSE) })
+        ConfigCouiSection("蓝牙") {
+            controlCommandPreference("蓝牙初始化", ControlCmd.BT_INIT, fire, danger = true)
+            controlCommandPreference("蓝牙打开", ControlCmd.BT_OPEN, fire)
+            controlCommandPreference("蓝牙关闭", ControlCmd.BT_CLOSE, fire, danger = true)
         }
-        SectionCard {
-            SectionHeader("高危", tail = "51/11·12·42")
-            SettingRow(title = "恢复出厂设置", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.FACTORY_RESET) })
-            SettingRow(title = "恢复厂家设置", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.FACTORY_VENDOR_RESET) })
-            SettingRow(title = "关闭系统（断电）", danger = true, trailing = { Chevron() }, onClick = { fire(ControlCmd.POWER_OFF) })
+        ConfigCouiSection("高危", tail = "慎用") {
+            controlCommandPreference("恢复出厂设置", ControlCmd.FACTORY_RESET, fire, danger = true)
+            controlCommandPreference("恢复厂家设置", ControlCmd.FACTORY_VENDOR_RESET, fire, danger = true)
+            controlCommandPreference("关闭系统（断电）", ControlCmd.POWER_OFF, fire, danger = true)
         }
         // 命令结果回显：0x61 应答码表与控制开关不同，必须显式告诉用户成没成。
         // 开关类命令由实时帧就地反映，这里不再重复报（否则每次拨开关都弹一条）
@@ -406,60 +472,79 @@ fun ParamEditDialog(
     val changed = parsed.rawValue != null && parsed.rawValue != currentRaw?.toInt()
     val canSubmit = !preview && !busy && !submitted && changed && error == null
 
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    OverlayDialog(show = true, onDismissRequest = onDismiss) {
         BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                    .clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface).padding(18.dp)
+                    .clip(RoundedCornerShape(22.dp)).background(COUITheme.colorScheme.cardBackground).padding(18.dp)
             ) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    Text(item.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-                    Text("当前值 $currentValue ${item.unit}", fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    CouiText(item.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
+                    CouiText("当前值 $currentValue ${item.unit}", fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 8.dp))
                     if (!preview && denial == null) {
                         if (dict != null) {
-                            Text("选择取值", fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+                            CouiText("选择取值", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary,
+                                modifier = Modifier.padding(top = 10.dp))
                             dict.forEach { (code, text) ->
-                                Row(verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                        .clickable(enabled = !busy && !submitted) { pickedRaw = code }) {
-                                    RadioDot(pickedRaw == code)
-                                    Text(text, modifier = Modifier.weight(1f).padding(start = 10.dp), fontSize = 13.sp)
-                                    Text("0x%X".fmt(code), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                }
+                                RadioButtonPreference(
+                                    title = text,
+                                    selected = pickedRaw == code,
+                                    summary = "0x%X".fmt(code),
+                                    enabled = !busy && !submitted,
+                                    onClick = { pickedRaw = code },
+                                )
                             }
-                            if (currentRaw != null && currentRaw !in dict) Text("当前设备值不在已知枚举内，请选择已知取值",
-                                fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                            if (currentRaw != null && currentRaw !in dict) CouiText("当前设备值不在已知枚举内，请选择已知取值",
+                                fontSize = 10.sp, color = COUITheme.colorScheme.error)
                         } else {
-                            OutlinedTextField(value = input, onValueChange = { input = it },
+                            CouiTextField(value = input, onValueChange = { input = it },
                                 enabled = !busy && !submitted,
-                                label = { Text("新值（${item.unit.ifBlank { "原始值" }}）") }, singleLine = true,
+                                label = "新值（${item.unit.ifBlank { "原始值" }}）", singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 isError = parsed.error != null,
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                         }
                     }
-                    Text(if (def == null) "地址 ${item.addr}" else "范围 ${ParamTable.rangeText(def)} · 地址 ${item.addr} · 倍率 ${def.scale}",
-                        fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                    if (error != null) Text(error, fontSize = 11.sp, color = MaterialTheme.colorScheme.error,
+                    CouiText(if (def == null) "地址 ${item.addr}" else "范围 ${ParamTable.rangeText(def)} · 地址 ${item.addr} · 倍率 ${def.scale}",
+                        fontSize = 10.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 8.dp))
+                    if (error != null) CouiText(error, fontSize = 11.sp, color = COUITheme.colorScheme.error,
                         modifier = Modifier.padding(top = 6.dp))
-                    else if (!preview && parsed.actualValue != null) Text("实际写入 ${parsed.actualValue} ${item.unit}",
-                        fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                    if (busy || submitted) Text("正在提交修改，请等待设备确认…", fontSize = 11.sp,
+                    else if (!preview && parsed.actualValue != null) CouiText("实际写入 ${parsed.actualValue} ${item.unit}",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary,
                         modifier = Modifier.padding(top = 6.dp))
+                    if (busy || submitted) CouiText("正在提交修改，请等待设备确认…", fontSize = 11.sp,
+                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 6.dp))
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
                     if (preview && onOpenPerm != null && def?.readOnly != true && connected) {
-                        TextButton(onClick = { onDismiss(); onOpenPerm() }) { Text("去校验") }
+                        CouiTextButton(
+                            text = "去校验",
+                            onClick = { onDismiss(); onOpenPerm() },
+                            colors = CouiButtonDefaults.textButtonColorsBorderless(),
+                        )
                     }
-                    TextButton(onClick = onDismiss) { Text(if (preview || denial != null) "关闭" else "取消") }
-                    if (!preview && denial == null) Button(enabled = canSubmit, onClick = {
-                        if (canSubmit) parsed.rawValue?.let { raw ->
-                            submitted = true
-                            onWrite(raw)
-                            onDismiss()
-                        }
-                    }) { Text("保存修改") }
+                    CouiTextButton(
+                        text = if (preview || denial != null) "关闭" else "取消",
+                        onClick = onDismiss,
+                        colors = CouiButtonDefaults.textButtonColorsBorderless(),
+                    )
+                    if (!preview && denial == null) {
+                        CouiButton(
+                            modifier = Modifier.testTag("parameter-save").semantics {
+                                if (!canSubmit) disabled()
+                            },
+                            enabled = canSubmit,
+                            colors = CouiButtonDefaults.buttonColorsPrimary(),
+                            onClick = {
+                                if (canSubmit) parsed.rawValue?.let { raw ->
+                                    submitted = true
+                                    onWrite(raw)
+                                    onDismiss()
+                                }
+                            },
+                        ) { CouiText("保存修改") }
+                    }
                 }
             }
         }

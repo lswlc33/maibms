@@ -3,12 +3,9 @@ package io.github.lswlc33.maibms.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +24,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lswlc33.maibms.transport.LinkState
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
 
 /** 只替换尚无读数的空态；连接就立即退出，不等待首帧，也不覆盖快照或断线前的读数。 */
 internal fun shouldShowConnectionGuide(link: LinkState, hasData: Boolean, previewing: Boolean): Boolean =
@@ -41,8 +41,9 @@ internal fun DashboardConnectionGuide(
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = COUITheme.colorScheme
+    val primary = colors.primary
+    val secondaryText = colors.labelSecondary
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp).padding(top = 8.dp, bottom = bottomPadding),
@@ -51,8 +52,8 @@ internal fun DashboardConnectionGuide(
         // 顶栏加号中心距右边 33dp；这里扣掉外侧 12dp，箭头落在同一条竖线上。
         Box(Modifier.fillMaxWidth().height(80.dp)) {
             Column(Modifier.align(Alignment.CenterEnd).padding(end = 112.dp)) {
-                Text("添加新设备", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primary)
-                Text("点右上角「＋」", fontSize = 11.sp, color = secondaryText)
+                CouiText("添加新设备", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primary)
+                CouiText("点右上角「＋」", fontSize = 11.sp, color = secondaryText)
             }
             Canvas(Modifier.align(Alignment.TopEnd).width(112.dp).fillMaxHeight().clearAndSetSemantics {}) {
                 val tipX = size.width - 21.dp.toPx()
@@ -80,23 +81,23 @@ internal fun DashboardConnectionGuide(
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 if (reconnecting) {
-                    CircularProgressIndicator(Modifier.size(28.dp), color = primary, strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), size = 28.dp, strokeWidth = 2.dp)
                 } else {
                     ConnectionBatteryOutline(Modifier.size(width = 54.dp, height = 32.dp))
                 }
-                Text(
+                CouiText(
                     when {
                         reconnecting -> "正在重连设备…"
                         manuallyDisconnected -> "设备已断开"
                         else -> "等待连接设备"
                     },
                     fontSize = 17.sp, fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center,
+                    color = colors.labelPrimary, textAlign = TextAlign.Center,
                 )
                 deviceName.takeIf { it.isNotBlank() && it != "--" }?.let {
-                    Text(it, fontSize = 12.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    CouiText(it, fontSize = 12.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(
+                CouiText(
                     connectHint?.takeIf { it.isNotBlank() } ?: when {
                         reconnecting -> "请保持蓝牙开启，让设备靠近手机"
                         manuallyDisconnected -> "自动重连已暂停，可从右上角选择设备"
@@ -105,7 +106,7 @@ internal fun DashboardConnectionGuide(
                     fontSize = 11.5.sp, color = secondaryText, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
-                Text("连接成功后自动显示实时数据", fontSize = 10.5.sp, color = secondaryText, textAlign = TextAlign.Center)
+                CouiText("连接成功后自动显示实时数据", fontSize = 10.5.sp, color = secondaryText, textAlign = TextAlign.Center)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(3) { ConnectionSkeleton(Modifier.weight(1f).height(8.dp)) }
@@ -134,12 +135,12 @@ internal fun DashboardConnectionGuide(
 
 @Composable
 private fun ConnectionSkeleton(modifier: Modifier) {
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(7.dp)).clearAndSetSemantics {})
+    Box(modifier.background(COUITheme.colorScheme.container4, RoundedCornerShape(7.dp)).clearAndSetSemantics {})
 }
 
 @Composable
 private fun ConnectionBatteryOutline(modifier: Modifier) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val color = COUITheme.colorScheme.labelTertiary
     Canvas(modifier.clearAndSetSemantics {}) {
         val stroke = 2.dp.toPx()
         drawRoundRect(
