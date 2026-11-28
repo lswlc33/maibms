@@ -10,9 +10,7 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.COUIThemeColor
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
-import io.github.suqi8.coui.kmp.theme.ThemeColorSpec
 import io.github.suqi8.coui.kmp.theme.ThemeController
-import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle
 
 internal expect fun platformSupportsDynamicColors(): Boolean
 
@@ -73,9 +71,7 @@ fun BmsTheme(
             )
             colorMode == "custom" -> ThemeController(
                 colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,
-                keyColor = keyColor,
-                colorSpec = ThemeColorSpec.Spec2025,
-                paletteStyle = ThemePaletteStyle.TonalSpot,
+                themeColor = COUIThemeColor.fromColor(keyColor),
             )
             else -> ThemeController(
                 colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,

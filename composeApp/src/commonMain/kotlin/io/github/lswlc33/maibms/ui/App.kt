@@ -127,7 +127,7 @@ fun App(
     LaunchedEffect(Unit) { io.github.lswlc33.maibms.data.Bms.repository.start() }
     BmsTheme(
         colorMode = io.github.lswlc33.maibms.data.AppStore.colorMode,
-        keyColor = Color(io.github.lswlc33.maibms.data.AppStore.keyColorArgb.toULong()),
+        keyColor = Color(io.github.lswlc33.maibms.data.AppStore.keyColorArgb.toInt()),
     ) {
         val initial = deepLink ?: Route.Dashboard
         val currentTab = remember { mutableStateOf<Route>(if (initial.isTabRoot()) initial else Route.Dashboard) }
@@ -143,7 +143,7 @@ fun App(
         var themeMode by remember { mutableStateOf(io.github.lswlc33.maibms.data.AppStore.themeMode) }
         var colorMode by remember { mutableStateOf(io.github.lswlc33.maibms.data.AppStore.colorMode) }
         var keyColorArgb by remember { mutableStateOf(io.github.lswlc33.maibms.data.AppStore.keyColorArgb) }
-        val keyColor = Color(keyColorArgb.toULong())
+        val keyColor = Color(keyColorArgb.toInt())
         val darkOverride: Boolean? = when (themeMode) {
             "light" -> false; "dark" -> true; else -> null
         }

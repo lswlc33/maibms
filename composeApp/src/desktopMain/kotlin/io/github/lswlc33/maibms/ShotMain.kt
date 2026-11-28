@@ -534,6 +534,17 @@ fun main(args: Array<String>) {
         io.github.lswlc33.maibms.ui.setUiScale(s)
         shotSuffix += "-s" + (s * 100).toInt()
     }
+    // 取色方式档位（可选）：验收莫奈/自定义主题色时用。桌面端 AppStore 默认是内存实现，
+    // 这里在开拍前设值即可，不会污染用户本机落盘的外观设置。
+    // SHOT_COLOR_MODE=default|monet|custom，SHOT_COLOR_KEY=ARGB 十六进制（custom 时生效）
+    System.getenv("SHOT_COLOR_MODE")?.trim()?.takeIf { it.isNotEmpty() }?.let { mode ->
+        io.github.lswlc33.maibms.data.AppStore.colorMode = mode
+        shotSuffix += "-$mode"
+        System.getenv("SHOT_COLOR_KEY")?.trim()?.takeIf { it.isNotEmpty() }?.toLongOrNull(16)?.let { argb ->
+            io.github.lswlc33.maibms.data.AppStore.keyColorArgb = argb
+            shotSuffix += "-" + argb.toString(16).padStart(8, '0').takeLast(6)
+        }
+    }
     val only = args.drop(1) + System.getenv("SHOT_SCENES").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
     val suite = if (fixturesOnly) fixtureShots else shots
     val unknown = only.toSet() - suite.map { it.name }.toSet()
