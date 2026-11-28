@@ -676,8 +676,11 @@ function assertLive(h, family) {
   assert.equal(h.state.link, 'Connected'); assert.equal(h.state.connected, true);
   assert.equal(h.state.family, family); assert.equal(h.state.hasData, true);
   assert.equal(h.state.device.hasData, true); assert.equal(h.state.device.totalVoltage, 48);
-  assert.equal(h.state.device.current, -2.5); assert.equal(h.state.device.soc, 80);
-  assert.equal(h.state.device.power, -120);
+  // 电流/功率符号：项目统一约定充电为正、放电为负。
+  // Ant 帧上游本就是负值，协议层直传；LuXing/LanBao 原始方向与项目相反，协议层已取反，故为正值。
+  const discharging = family === 'Ant';
+  assert.equal(h.state.device.current, discharging ? -2.5 : 2.5); assert.equal(h.state.device.soc, 80);
+  assert.equal(h.state.device.power, discharging ? -120 : 120);
   assert.equal(h.state.channel, family === 'Ant' ? 'ffe1' : 'meter');
   assert.ok(h.fake.notificationViews.length > 3, 'Must exercise notification fragmentation');
   assert.ok(h.fake.notificationViews.every((v) => v.offset > 0 && v.length < v.backing), 'Must exercise DataView offsets');
