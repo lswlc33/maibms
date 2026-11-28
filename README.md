@@ -146,7 +146,9 @@
 
 ## 从源码构建
 
-环境要求：**JDK 17**、**Android SDK**（`platforms;android-35`、`build-tools;35.0.0`）。
+Android / Desktop / iOS 公共界面使用 COUI KMP 2.1.0；构建工具链为 Kotlin 2.4.20、Compose Multiplatform 1.11.1、Gradle 9.6.1 与 Android Gradle Plugin 9.3.1。Android 编译 SDK 为 37，安装最低版本仍为 Android 8.0（API 26）。
+
+环境要求：**JDK 21**、**Android SDK**（`platforms;android-37`、`build-tools;37.0.0`）。
 
 ```bash
 # 设置 Android SDK 路径（Windows 例）
@@ -304,7 +306,9 @@ Mach-O 数量与体积核检 → 封 ipa；同样的逻辑写两份迟早会漂�
 
 ## 协议文档
 
-`docs/` 下是这套 BLE 协议的完整逆向笔记（21 篇 + 5 个附录），也是本项目实现的依据。从 [docs/README.md](docs/README.md) 进入，主要章节：
+从 [按品牌查阅蓝牙通信](docs/communication/README.md) 进入。蚂蚁、彦阳、嘉佰达、极空、亚迪、明唐及蓝宝/陆行电量计各有独立说明，集中列出服务/特征、订阅、完整查询、回包解析、字段单位和验证边界。文档描述当前互操作实现，不是厂商官方协议或全型号兼容认证。
+
+[docs/README.md](docs/README.md) 同时保留 ANT 专题与历史复核目录。以下是深入查阅 ANT 时使用的参考章节，不能套用于其他品牌：
 
 | 文档 | 内容 |
 | --- | --- |
@@ -319,7 +323,7 @@ Mach-O 数量与体积核检 → 封 ipa；同样的逻辑写两份迟早会漂�
 | [11-采集芯片与扩展帧](docs/11-采集芯片与扩展帧.md) | 采集芯片、扩展帧 |
 | [15-实战与调试指南](docs/15-实战与调试指南.md) | 真机联调踩过的坑 |
 | [附录A 参数寄存器表](docs/附录A-参数寄存器表.md) | 全部参数地址、倍率、单位 |
-| [附录D 样例报文](docs/附录D-样例报文.md) | 可直接用于测试的真实报文 |
+| [附录D 样例报文](docs/附录D-样例报文.md) | ANT 样例与校验说明；结构模板、合成示例与实录按原文标注区分 |
 
 > 注意：`unpack/`（官方小程序解包结果）属于第三方资料，**不在仓库内**，`.gitignore` 已排除。
 

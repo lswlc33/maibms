@@ -60,7 +60,6 @@ val generateWebBuild: TaskProvider<Task> = tasks.register("generateWebBuild") {
 
 kotlin {
     js(IR) {
-        moduleName = "maibms-web"
         browser {
             commonWebpackConfig {
                 outputFileName = "maibms-data.js"

@@ -32,10 +32,8 @@ val hasReleaseSigning = releaseStoreFile != null && releaseStorePassword != null
 
 kotlin {
     androidTarget {
-        compilations.all {
-            kotlinOptions {
-                jvmTarget = "17"
-            }
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
     jvm("desktop")
@@ -63,6 +61,13 @@ kotlin {
                 implementation(compose.material3)
                 implementation(compose.animation)
                 implementation(compose.components.resources)
+                // COUI KMP 2.1.0：使用 KMP 元数据坐标，Android/Desktop/iOS 由 Gradle 选择对应变体。
+                implementation("io.github.suqi8.coui.kmp:coui-ui:2.1.0")
+                implementation("io.github.suqi8.coui.kmp:coui-preference:2.1.0")
+                implementation("io.github.suqi8.coui.kmp:coui-icons:2.1.0")
+                // 模糊材质（顶栏辉光 / 弹窗与菜单毛玻璃）。minSdk 26 上按 isRuntimeShaderSupported()
+                // 判假即回退不透明，故不需要按 SDK 分叉依赖。
+                implementation("io.github.suqi8.coui.kmp:coui-blur:2.1.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
                 // 跨平台日期时间：commonMain 不能用 JVM 的 SimpleDateFormat/java.time
                 implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.6.1")
@@ -73,7 +78,8 @@ kotlin {
         }
         val androidMain by getting {
             dependencies {
-                implementation("androidx.activity:activity-compose:1.9.3")
+                // COUI 的 OverlayDialog 通过 NavigationEvent 处理系统返回。
+                implementation("androidx.activity:activity-compose:1.13.0")
             }
         }
         val desktopMain by getting {
@@ -90,8 +96,9 @@ kotlin {
 }
 
 android {
+    lint { disable += "PropertyEscape" }
     namespace = "io.github.lswlc33.maibms"
-    compileSdk = 35
+    compileSdk = 37
     defaultConfig {
         applicationId = "io.github.lswlc33.maibms"
         minSdk = 26
@@ -201,4 +208,3 @@ tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.c
 tasks.matching { it.name.startsWith("link") && it.name.contains("Framework") }.configureEach {
     dependsOn(generatePlatformVersion)
 }
-

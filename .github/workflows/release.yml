@@ -94,7 +94,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -120,7 +120,8 @@ jobs:
             exit 0
           fi
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
-          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" | tail -3
+          # 包 id 必须是仓库里的真实 id：37 平台叫 platforms;android-37.0（不是 android-37）
+          "$SDKM" --install "platforms;android-37.0" "build-tools;37.0.0" | tail -3
 
       - name: Run unit tests
         run: |
@@ -179,7 +180,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
 

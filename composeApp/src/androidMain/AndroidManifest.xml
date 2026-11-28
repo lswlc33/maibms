@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- coui-blur-android:2.1.0 在 AAR 里声明 minSdk=33，本工程保 API 26（Android 8.0）。
+         它的模糊绘制走 RenderEffect / RuntimeShader，只在 Android 13+ 可用；本工程所有模糊入口
+         都先过 isRuntimeShaderSupported()，判假就返回 null、退回不透明表面，低版本根本不进那条绘制路径。
+         所以这里只放行 manifest 的 minSdk 检查，不代表 Android 12 及以下能画出模糊。
+         不升 minSdk 是为了不放弃 Android 8.0 的支持承诺（README.md 与 docs/COUI界面规范.md）。 -->
+    <uses-sdk tools:overrideLibrary="io.github.suqi8.coui.kmp.blur" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <!-- 检查更新（GitHub Releases，走国内镜像回退）：仅读公开 API，不采集不发送任何数据 -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -34,7 +41,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|uiMode">
+            android:configChanges="orientation|screenSize|uiMode"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
