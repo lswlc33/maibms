@@ -501,7 +501,10 @@ fun BatteryCard(
     val fill = fillColor ?: when {
         !status.hasReading("soc") -> BmsColors.OffGray
         status.soc <= 15 -> BmsColors.BadRed
-        else -> BmsColors.GreenFill
+        else -> {
+            val primary = COUITheme.colorScheme.primary
+            Color(primary.red * 0.82f, primary.green * 0.82f, primary.blue * 0.82f, primary.alpha)
+        }
     }
     val dark = COUITheme.colorScheme.cardBackground.luminance() < 0.4f
     val track = fill.copy(alpha = if (dark) .22f else .18f)

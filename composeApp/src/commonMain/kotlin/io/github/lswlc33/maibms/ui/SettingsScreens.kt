@@ -126,6 +126,10 @@ fun SettingsHomeScreen(
     onOpenScan: () -> Unit = {},
     darkOverride: Boolean?,
     onDarkOverrideChange: (Boolean?) -> Unit,
+    colorMode: String = "default",
+    onColorModeChange: (String) -> Unit = {},
+    keyColorArgb: Long = 0xFF4CAF50L,
+    onKeyColorChange: (Long) -> Unit = {},
     bottomPadding: androidx.compose.ui.unit.Dp = 20.dp,
     /** 外观板块「UI 预览」载入内置快照后回调（App 跳到仪表盘） */
     onPreviewUi: () -> Unit = {},
@@ -171,15 +175,53 @@ fun SettingsHomeScreen(
             val uiScale = uiScaleState.value
             val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
             SettingsCouiSection("外观") {
-                // 三选一走下拉，不再铺成三条 radio 行（同一屏里最占高度的就是它们）
-                val themeValues: List<Boolean?> = listOf(null, false, true)
                 item(key = "theme") {
+                    val themeValues: List<Boolean?> = listOf(null, false, true)
                     OverlayDropdownPreference(
                         items = listOf("跟随系统", "浅色", "深色"),
                         selectedIndex = themeValues.indexOf(darkOverride).coerceAtLeast(0),
                         title = "外观模式",
                         onSelectedIndexChange = { onDarkOverrideChange(themeValues[it]) },
                     )
+                }
+                item(key = "color-mode") {
+                    // 桌面端 / iOS / Android 11 及以下没有壁纸取色，系统取色这条不出现：
+                    // 选了之后颜色纹丝不动，用户只会当成 bug
+                    val allModes = listOf(
+                        "default" to "默认",
+                        "monet" to "系统取色",
+                        "custom" to "自定义",
+                    )
+                    val colorModes = allModes.filter {
+                        it.first != "monet" || platformSupportsDynamicColors()
+                    }
+                    OverlayDropdownPreference(
+                        items = colorModes.map { it.second },
+                        selectedIndex = colorModes.indexOfFirst { it.first == colorMode }.coerceAtLeast(0),
+                        title = "取色方式",
+                        onSelectedIndexChange = { onColorModeChange(colorModes[it].first) },
+                    )
+                }
+                if (colorMode == "custom") {
+                    item(key = "key-color") {
+                        val presets = listOf(
+                            "绿色" to 0xFF4CAF50L,
+                            "蓝色" to 0xFF3B82F6L,
+                            "紫色" to 0xFF8B6BD8L,
+                            "橙色" to 0xFFD08A28L,
+                            "红色" to 0xFFD23B36L,
+                            "青色" to 0xFF12A594L,
+                        )
+                        OverlayDropdownPreference(
+                            items = presets.map { it.first },
+                            selectedIndex = presets.indexOfFirst { it.second == keyColorArgb }.coerceAtLeast(0),
+                            title = "主题色",
+                            summary = "选择一个用于界面强调色的预设",
+                            onSelectedIndexChange = { index ->
+                                presets.getOrNull(index)?.second?.let(onKeyColorChange)
+                            },
+                        )
+                    }
                 }
                 item(key = "ui-scale") {
                     // 四档预设同样收成一行下拉：当前档位显示在行尾，点开才展开，

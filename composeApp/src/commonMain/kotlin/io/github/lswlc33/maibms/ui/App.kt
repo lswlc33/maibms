@@ -125,7 +125,10 @@ fun App(
     // 不再是"等组合完才开始连"）；这里保证桌面端与离屏截图工具也能挂上收集器。
     // start() 幂等：重复调用直接返回，不会双挂收集器
     LaunchedEffect(Unit) { io.github.lswlc33.maibms.data.Bms.repository.start() }
-    BmsTheme {
+    BmsTheme(
+        colorMode = io.github.lswlc33.maibms.data.AppStore.colorMode,
+        keyColor = Color(io.github.lswlc33.maibms.data.AppStore.keyColorArgb.toULong()),
+    ) {
         val initial = deepLink ?: Route.Dashboard
         val currentTab = remember { mutableStateOf<Route>(if (initial.isTabRoot()) initial else Route.Dashboard) }
         val backStack = remember {
@@ -138,6 +141,9 @@ fun App(
         val popBack: () -> Unit = { navForward = false; backStack.pop() }
         // 外观设置落盘（原先只存在内存里，重启就回到跟随系统）
         var themeMode by remember { mutableStateOf(io.github.lswlc33.maibms.data.AppStore.themeMode) }
+        var colorMode by remember { mutableStateOf(io.github.lswlc33.maibms.data.AppStore.colorMode) }
+        var keyColorArgb by remember { mutableStateOf(io.github.lswlc33.maibms.data.AppStore.keyColorArgb) }
+        val keyColor = Color(keyColorArgb.toULong())
         val darkOverride: Boolean? = when (themeMode) {
             "light" -> false; "dark" -> true; else -> null
         }
@@ -145,6 +151,14 @@ fun App(
         val setDarkOverride: (Boolean?) -> Unit = { v ->
             themeMode = when (v) { null -> "system"; false -> "light"; true -> "dark" }
             io.github.lswlc33.maibms.data.AppStore.themeMode = themeMode
+        }
+        val setColorMode: (String) -> Unit = { mode ->
+            colorMode = mode
+            io.github.lswlc33.maibms.data.AppStore.colorMode = mode
+        }
+        val setKeyColorArgb: (Long) -> Unit = { argb ->
+            keyColorArgb = argb
+            io.github.lswlc33.maibms.data.AppStore.keyColorArgb = argb
         }
 
         val dark = forceDark ?: darkOverride ?: androidx.compose.foundation.isSystemInDarkTheme()
@@ -163,7 +177,7 @@ fun App(
                 }
             )
         }
-        BmsTheme(darkTheme = dark) {
+        BmsTheme(darkTheme = dark, colorMode = colorMode, keyColor = keyColor) {
             val route = backStack.lastOrNull() ?: currentTab.value
             if (onRoutePresented != null) SideEffect { onRoutePresented(route) }
             val isRoot = backStack.isEmpty()
@@ -295,6 +309,10 @@ fun App(
                                     onOpenScan = { dialog.value = DialogKind.Scan },
                                     darkOverride = darkOverride,
                                     onDarkOverrideChange = setDarkOverride,
+                                    colorMode = colorMode,
+                                    onColorModeChange = setColorMode,
+                                    keyColorArgb = keyColorArgb,
+                                    onKeyColorChange = setKeyColorArgb,
                                     onPreviewUi = { currentTab.value = Route.Dashboard; backStack.clear() },
                                 )
                                 is Route.ParamGroup -> ParamGroupScreen(

@@ -10,7 +10,11 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.COUIThemeColor
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
+import io.github.suqi8.coui.kmp.theme.ThemeColorSpec
 import io.github.suqi8.coui.kmp.theme.ThemeController
+import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle
+
+internal expect fun platformSupportsDynamicColors(): Boolean
 
 object BmsColors {
     // 参考截图（MIUI 省电与电池）取色：主色绿 + 图表蓝 + 中性灰
@@ -52,13 +56,32 @@ object BmsColors {
 @Composable
 fun BmsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    colorMode: String = "default",
+    keyColor: Color = BmsColors.Primary,
     content: @Composable () -> Unit,
 ) {
-    val couiController = remember(darkTheme) {
-        ThemeController(
-            colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,
-            themeColor = COUIThemeColor.fromColor(BmsColors.Primary),
-        )
+    // 壁纸取色只有 Android 12+ 有；桌面端与 iOS 上 COUI 走的是固定种子的兜底色板，
+    // 选了「系统取色」颜色会纹丝不动，所以这里直接回落到默认主题，界面也不提供该选项
+    val supportsMonet = platformSupportsDynamicColors()
+    val couiController = remember(darkTheme, colorMode, keyColor, supportsMonet) {
+        when {
+            // 系统取色（Monet）：颜色全部来自壁纸，不能再叠固定主题色，否则等于把莫奈洗回绿色。
+            // 深浅用 MonetLight/MonetDark 而不是 MonetSystem——darkTheme 是调用方已经解析好的结果
+            // （外观设置里可能强制浅色），MonetSystem 会重新跟随系统把它推翻。
+            colorMode == "monet" && supportsMonet -> ThemeController(
+                colorSchemeMode = if (darkTheme) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight,
+            )
+            colorMode == "custom" -> ThemeController(
+                colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,
+                keyColor = keyColor,
+                colorSpec = ThemeColorSpec.Spec2025,
+                paletteStyle = ThemePaletteStyle.TonalSpot,
+            )
+            else -> ThemeController(
+                colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,
+                themeColor = COUIThemeColor.fromColor(BmsColors.Primary),
+            )
+        }
     }
 
     // 界面大小（整体缩放）挂在主题上：所有入口（App、离屏截图工具……）都渲染在主题之下，

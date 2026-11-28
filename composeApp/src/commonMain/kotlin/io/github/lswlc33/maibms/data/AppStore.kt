@@ -180,6 +180,16 @@ object AppStore {
         get() = get(KEY_THEME) ?: "system"
         set(v) = put(KEY_THEME, v)
 
+    /** "default" | "monet" | "custom" */
+    var colorMode: String
+        get() = get(KEY_COLOR_MODE) ?: "default"
+        set(v) = put(KEY_COLOR_MODE, v)
+
+    /** 自定义主题色的 ARGB 值，默认使用项目主色。 */
+    var keyColorArgb: Long
+        get() = get(KEY_KEY_COLOR)?.toLongOrNull() ?: 0xFF4CAF50L
+        set(v) = put(KEY_KEY_COLOR, v.toString())
+
     /**
      * 中继信息卡（仅电量计模式）是否已收起，默认**展开**。
      *
@@ -319,6 +329,8 @@ object AppStore {
     private const val KEY_SNAP_ENABLED = "snapshot.enabled"
     private const val KEY_SNAP_INDEX = "snapshot.index"
     private const val KEY_THEME = "ui.theme"
+    private const val KEY_COLOR_MODE = "ui.color.mode"
+    private const val KEY_KEY_COLOR = "ui.key.color"
     private const val KEY_ADDR = "device.address"
     private const val KEY_NAME = "device.name"
 }
