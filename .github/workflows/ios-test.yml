@@ -31,9 +31,11 @@ concurrency:
 jobs:
   ios:
     name: iOS 全流程测试
-    # macos-15：随附 Xcode 16。xcodegen 2.46 生成的工程是 Xcode 16 的格式（objectVersion 77），
-    # macos-14 的 Xcode 15.4 读不了——报「future Xcode project file format (77)」
-    runs-on: macos-15
+    # macos-26：随附 Xcode 26（iOS 26 SDK）。Compose Multiplatform 1.11.1 链接期需要 UIKit 的
+    # UIViewLayoutRegion（iOS 26 起才有），Xcode 16 / iOS 18 SDK 会报
+    # "Undefined symbols: _OBJC_CLASS_$_UIViewLayoutRegion"。
+    # 工程文件是 xcodegen 生成的 objectVersion 77（Xcode 16 格式），Xcode 26 向下兼容能读。
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
