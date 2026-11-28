@@ -18,7 +18,7 @@ data class BoardSetting(
 /** null 表示本帧未提供该字段，空列表表示设备明确没有该项。 */
 data class BoardReading(
     val totalVoltage: Double? = null,
-    /** 与现有仪表一致：放电为正，充电为负。 */
+    /** 项目统一约定：充电为正，放电为负。 */
     val current: Double? = null,
     val power: Int? = null,
     val soc: Int? = null,

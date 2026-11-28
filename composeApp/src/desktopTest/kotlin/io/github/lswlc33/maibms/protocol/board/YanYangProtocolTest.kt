@@ -54,6 +54,7 @@ class YanYangProtocolTest {
         val p = afterProfile()
         val base = exchange(p, 1, 2, REAL_SUMMARY)
         assertEquals(49.506, base.totalVoltage)
+        // 本块无状态字，保留带符号来源值。
         assertEquals(0.57, base.current)
         assertEquals(28, base.power)
         assertEquals(43_790_273L, base.runtimeSec)
@@ -72,7 +73,7 @@ class YanYangProtocolTest {
         assertNull(base.protectPairs)
         val detail = exchange(p, 2, 4, REAL_STATUS)
         assertNull(detail.totalVoltage, "状态块不伪造一份本次电压")
-        assertEquals(0.57, detail.current)
+        assertEquals(-0.57, detail.current)
         assertEquals("放电", detail.battState)
         assertEquals(72, detail.soc)
         assertEquals(97, detail.soh)
@@ -104,8 +105,8 @@ class YanYangProtocolTest {
         assertEquals("YY-BCU13-NIU-N", summary.identity["model"])
         val status = exchange(p, 2, 4, SYNTHETIC_STATUS)
         assertEquals("放电", status.battState)
-        assertEquals(5.25, status.current, "上游 N 型 synthetic 的电流为负，但明确状态为放电")
-        assertEquals(389, status.power)
+        assertEquals(-5.25, status.current, "上游 N 型 synthetic 的电流为负，明确状态为放电，保持负值")
+        assertEquals(-388, status.power) // 74.0 × -5.25 = -388.5，roundToInt 向正无穷取整
         assertEquals(84, status.soc)
         assertEquals(99, status.soh)
         assertEquals(44.0, status.totalCapAh)
@@ -124,8 +125,8 @@ class YanYangProtocolTest {
     @Test
     fun chargeStateSetsNegativeCurrentAndUnknownStateDoesNotGuessDirection() {
         for ((code, expectedCurrent, expectedState) in listOf(
-            Triple(0, -5.25, "静置"), Triple(1, -5.25, "充电"),
-            Triple(2, 5.25, "放电"), Triple(3, -5.25, "未知"),
+            Triple(0, -5.25, "静置"), Triple(1, 5.25, "充电"),
+            Triple(2, -5.25, "放电"), Triple(3, -5.25, "未知"),
         )) {
             val p = afterSummary(SYNTHETIC_SUMMARY)
             val frame = changed(SYNTHETIC_STATUS) { put32(it, 144, (code.toLong() shl 26) or 3L) }
@@ -135,8 +136,8 @@ class YanYangProtocolTest {
         }
         val p = afterSummary()
         val charging = exchange(p, 2, 4, changed(REAL_STATUS) { put32(it, 144, (1L shl 26) or 2L) })
-        assertEquals(-0.57, charging.current)
-        assertEquals(-28, charging.power)
+        assertEquals(0.57, charging.current)
+        assertEquals(28, charging.power)
         assertEquals(true, charging.chMos)
         assertEquals(false, charging.disMos)
     }

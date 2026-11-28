@@ -168,7 +168,7 @@ class JikongProtocol : ReadOnlyBoardProtocol {
             return null
         }
         val voltage = u32(data, 150 + offset) / 1000.0
-        val current = -i32(data, 158 + offset) / 1000.0
+        val current = i32(data, 158 + offset) / 1000.0
         val nominal = u32(data, 178 + offset) / 1000.0
         val remaining = u32(data, 174 + offset) / 1000.0
         if (voltage <= 0 || voltage > 200 || !current.isFinite()) {
@@ -196,7 +196,7 @@ class JikongProtocol : ReadOnlyBoardProtocol {
             soh = (data[190 + offset].toInt() and 255).takeIf { it <= 100 },
             totalCapAh = nominal.takeIf { it > 0 }, remainCapAh = remaining,
             cycles = u32(data, 182 + offset).takeIf { it <= Int.MAX_VALUE }?.toInt(),
-            battState = when { current > 0.05 -> "放电"; current < -0.05 -> "充电"; else -> "静置" },
+            battState = when { current > 0.05 -> "充电"; current < -0.05 -> "放电"; else -> "静置" },
             chMos = charging, disMos = discharging, balancing = balancing,
             temps = temps,
             cells = List(count) { index ->

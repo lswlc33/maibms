@@ -17,6 +17,7 @@ data class MeterReading(
      * 官方小程序首页的「电压」只绑 108 实时帧的 `systemVoltage`，CSV 的「总电压(V)」列同样是它。
      */
     val totalVoltage: Double? = null,
+    /** 项目统一约定：充电为正，放电为负。 */
     val current: Double? = null,
     val power: Int? = null,
     val soc: Int? = null,

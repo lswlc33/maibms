@@ -200,7 +200,7 @@ class MingtangProtocol : ReadOnlyBoardProtocol {
         // 额外需要至少一项实测数据。串数、原始标志和无效探头不能单独确认实时页。
         if (chargeMa == null && dischargeMa == null && totalCap == null && remainCap == null &&
             temperatures.all { it == null } && cells?.any { it != null } != true) return null
-        val current = if (chargeMa != null && dischargeMa != null) (dischargeMa.toLong() - chargeMa) / 1000.0 else null
+        val current = if (chargeMa != null && dischargeMa != null) (chargeMa.toLong() - dischargeMa) / 1000.0 else null
         val temps = temperatures.mapIndexedNotNull { index, temp -> temp?.let { TEMPERATURE_NAMES[index] to it } }
         return BoardReading(
             totalVoltage = voltage,

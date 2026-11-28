@@ -125,14 +125,15 @@ class LanBaoProtocol(secret: String? = null) : MeterProtocol {
     /** 表1：见 createParamNew.js createTableOne */
     private fun decodeTable1(d: ByteArray): MeterReading {
         val voltage = raw(d, 0, 2) / 100.0                 // Total_Voltage (dec 2)
-        val current = raw(d, 2, 4, signed = true) / 100.0  // Total_Current (dec 2, signed)
+        // 蓝宝原始电流/功率方向与本项目相反；边界统一为充电正、放电负。
+        val current = -raw(d, 2, 4, signed = true).toDouble() / 100.0 // Total_Current (dec 2, signed)
         val soc = raw(d, 6, 2) / 10                        // SOC_Estimate (dec 1)
         val temp = raw(d, 14, 1, signed = true)            // Current_Temperature
         // 官方主界面直接把这个值当 Ah 显示（`Remaining_Capacity.value.toFixed(2) + "Ah"`），
         // decimalPlaces=5 只除一次 1e5。字段元数据里的 "mAh" 与官方自己的显示矛盾；从量程看
         // u32/1e5 上限是 42949，若单位是 mAh 最大只有 42.9 Ah，放不下大电池包——它实际就是 Ah。
         val remainCap = raw(d, 15, 4) / 100000.0
-        val power = raw(d, 19, 4, signed = true)           // Realtime_Power (w)
+        val power = -raw(d, 19, 4, signed = true)          // Realtime_Power (W), 与统一电流方向同向
         val hiCell = raw(d, 82, 2) / 1000.0                // highestVoltage (dec 3)
         val loCell = raw(d, 84, 2) / 1000.0                // lowestVoltage
         val diff = raw(d, 86, 2) / 1000.0                  // voltageDifference

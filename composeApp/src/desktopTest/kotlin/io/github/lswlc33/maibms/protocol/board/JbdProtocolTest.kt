@@ -19,7 +19,8 @@ class JbdProtocolTest {
         val parts = basic.toList().chunked(3).flatMap { p.onNotification(it.toByteArray(), 20) }
         val r = parts.single()
         assertEquals(15.6, r.totalVoltage)
-        assertEquals(2.87, r.current!!, 1e-9)
+        // 项目统一约定：充电为正、放电为负。此帧为放电，故为负值。
+        assertEquals(-2.87, r.current!!, 1e-9)
         assertEquals(4.98, r.remainCapAh)
         assertEquals(5.0, r.totalCapAh)
         assertEquals(42, r.cycles)
@@ -58,7 +59,8 @@ class JbdProtocolTest {
         payload[2] = 0; payload[3] = 100
         payload[23] = 0xFF.toByte(); payload[24] = 0xFF.toByte()
         val r = JbdProtocol().onNotification(response(3, payload), 0).single()
-        assertEquals(-10.0, r.current)
+        // 项目统一约定：充电为正、放电为负。
+        assertEquals(10.0, r.current)
         assertEquals(50.0, r.totalCapAh)
         assertEquals(0x20001L, r.balanceBits)
         assertEquals(listOf(22.3, 21.7), r.temps!!.map { it.second })

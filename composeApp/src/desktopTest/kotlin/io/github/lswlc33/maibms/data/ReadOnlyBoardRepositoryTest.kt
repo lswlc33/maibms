@@ -265,7 +265,7 @@ class ReadOnlyBoardRepositoryTest {
             )
             val status = MockBms.status.value
             assertEquals(15.6, status.totalVoltage, 1e-9)
-            assertEquals(2.87, status.current, 1e-9, "JBD 放电负号应转换为本项目的放电正号")
+            assertEquals(-2.87, status.current, 1e-9, "JBD 放电按项目约定记为负值")
             assertEquals(100, status.soc)
             assertEquals(42, status.cycles)
             assertEquals(5.0, status.totalCapAh, 1e-9)

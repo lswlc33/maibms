@@ -46,9 +46,11 @@ class MeterProtocolTest {
         "LB-PACK".forEachIndexed { i, c -> data[57 + i] = c.code.toByte() }
         val r = p.onData(lanbaoFrame(1, data))!!
         assertEquals(48.0, r.totalVoltage)
-        assertEquals(5.0, r.current)
+        // 原始 Total_Current=+500 表示放电；项目边界统一为 -5.0 A。
+        assertEquals(-5.0, r.current)
         assertEquals(80, r.soc)
-        assertEquals(240, r.power)
+        // 原始 Realtime_Power=+240 W 表示放电；项目边界统一为 -240 W。
+        assertEquals(-240, r.power)
         assertEquals(4.2, r.maxCell)
         assertEquals(4.18, r.minCell)
         assertEquals(0.02, r.deltaCell)
@@ -137,8 +139,10 @@ class MeterProtocolTest {
         assertEquals(108, i)
         val r = p.onData(modbusResp(d))!!
         assertEquals(48.0, r.totalVoltage)
-        assertEquals(123.45, r.current)
-        assertEquals(240, r.power)
+        // 原始 systemCurrent=+12345 表示放电；项目边界统一为 -123.45 A。
+        assertEquals(-123.45, r.current)
+        // 原始 systemPower=+240 W 表示放电；项目边界统一为 -240 W。
+        assertEquals(-240, r.power)
         assertEquals(80, r.soc)
         assertEquals(100.0, r.totalCapAh)
         // 剩余容量 = SOC × 额定容量（官方 EM02.js `(q/100*j).toFixed(1)`），**不是**帧里的
@@ -320,30 +324,35 @@ class MeterProtocolTest {
     fun luxing_signed_current_and_power_keep_sentinels() {
         for (rawCurrent in listOf(-12345, -100, -1, Int.MIN_VALUE, 0, Int.MAX_VALUE - 1)) {
             val reading = LuXingProtocol().onData(luxingRealtime(rawCurrent = rawCurrent, rawPower = -240))!!
-            assertEquals(rawCurrent / 100.0, reading.current, "current raw=$rawCurrent")
-            assertEquals(-240, reading.power)
+            assertEquals(-rawCurrent.toDouble() / 100.0, reading.current, "current raw=$rawCurrent")
+            // 原始 -240 W 表示充电；统一口径后功率与电流同向为 +240 W。
+            assertEquals(240, reading.power)
         }
         for (power in listOf(-1, Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt() - 1)) {
-            assertEquals(power, LuXingProtocol().onData(luxingRealtime(rawPower = power))!!.power)
+            val expected = if (power == 32767) null else -power
+            assertEquals(expected, LuXingProtocol().onData(luxingRealtime(rawPower = power))!!.power, "power raw=$power; canonical charge-positive")
         }
         val sentinel = LuXingProtocol().onData(luxingRealtime(rawCurrent = Int.MAX_VALUE, rawPower = 32767))!!
         assertNull(sentinel.current)
         assertNull(sentinel.power)
-        assertEquals("放电", LuXingProtocol().onData(luxingRealtime(rawCurrent = -100))!!.battState)
+        assertEquals("充电", LuXingProtocol().onData(luxingRealtime(rawCurrent = -100))!!.battState)
+        assertEquals("放电", LuXingProtocol().onData(luxingRealtime(rawCurrent = 100))!!.battState)
     }
 
     @Test
     fun lanbao_signed_current_power_and_temperature_extrema() {
         for (raw in listOf(-12345, -100, -1, Int.MIN_VALUE, 0, Int.MAX_VALUE)) {
             val reading = LanBaoProtocol().onData(lanbaoTable1(rawCurrent = raw, rawPower = raw))!!
-            assertEquals(raw / 100.0, reading.current, "current raw=$raw")
-            assertEquals(raw, reading.power, "power raw=$raw")
+            assertEquals(-raw.toDouble() / 100.0, reading.current, "current raw=$raw")
+            // 蓝宝原始功率与原始电流同号；协议边界统一翻转为充电正、放电负。
+            assertEquals(-raw, reading.power, "power raw=$raw; canonical charge-positive")
         }
         for (temp in listOf(-1, -128, 127)) {
             val reading = LanBaoProtocol().onData(lanbaoTable1(rawTemp = temp))!!
             assertEquals(listOf("温度" to temp.toDouble()), reading.temps)
         }
-        assertEquals("放电", LanBaoProtocol().onData(lanbaoTable1(rawCurrent = -100))!!.battState)
+        assertEquals("充电", LanBaoProtocol().onData(lanbaoTable1(rawCurrent = -100))!!.battState)
+        assertEquals("放电", LanBaoProtocol().onData(lanbaoTable1(rawCurrent = 100))!!.battState)
     }
 
     @Test

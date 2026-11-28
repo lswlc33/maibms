@@ -326,7 +326,7 @@ class JbdProtocol : ReadOnlyBoardProtocol {
         val status = u8(data, 20)
         val currentScale = if (status and 0x80 != 0) 0.1 else 0.01
         val totalVoltage = u16(data, 0) / 100.0
-        val current = -signed16(data, 2) * currentScale
+        val current = signed16(data, 2) * currentScale
         val remaining = u16(data, 4) * currentScale
         val nominal = u16(data, 6) * currentScale
         val cycles = u16(data, 8)
@@ -346,8 +346,8 @@ class JbdProtocol : ReadOnlyBoardProtocol {
         val charging = status and 0x01 != 0
         val discharging = status and 0x02 != 0
         val state = when {
-            current < -0.01 -> "充电"
-            current > 0.01 -> "放电"
+            current > 0.01 -> "充电"
+            current < -0.01 -> "放电"
             else -> "静置"
         }
         basicReceived = true

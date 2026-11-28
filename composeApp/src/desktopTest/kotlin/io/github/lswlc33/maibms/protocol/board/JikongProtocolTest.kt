@@ -23,9 +23,9 @@ class JikongProtocolTest {
     @Test fun recorded24And32CellVersionsUseTheirOwnLayoutsAndCurrentDirection() {
         data class Expected(val model: String, val voltage: Double, val current: Double, val count: Int, val soc: Int)
         for ((model, voltage, current, count, soc) in listOf(
-            Expected("JK02_24S", 52.971, -2.329, 16, 56),
-            Expected("JK02_32S", 26.509, 7.063, 8, 68),
-            Expected("JK02_32S_v15", 53.224, -31.881, 16, 25),
+            Expected("JK02_24S", 52.971, 2.329, 16, 56),
+            Expected("JK02_32S", 26.509, -7.063, 8, 68),
+            Expected("JK02_32S_v15", 53.224, 31.881, 16, 25),
         )) {
             val p = JikongProtocol()
             assertContentEquals(hex("AA5590EB97000000000000000000000000000011"), p.nextRequest(0))

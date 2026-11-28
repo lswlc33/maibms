@@ -506,7 +506,7 @@ class YanYangProtocol : ReadOnlyBoardProtocol {
     }
 
     private fun normalizedCurrent(): Double? = rawCurrent?.let { raw ->
-        when (runState) { 1 -> -abs(raw); 2 -> abs(raw); else -> raw }
+        when (runState) { 1 -> abs(raw); 2 -> -abs(raw); else -> raw }
     }
 
     private fun calculatedPower(): Int? = voltage?.let { v -> normalizedCurrent()?.let { (v * it).roundToInt() } }

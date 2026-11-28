@@ -84,7 +84,8 @@ class MingtangProtocolTest {
             tlv(17, "80"), tlv(19, "00"), tlv(21, "A5"), tlv(26, "010203"), tlv(170, "01"),
         ), 0).single()
         assertEquals(13.1, r.totalVoltage)
-        assertEquals(3.75, r.current)
+        // 项目统一约定：充电为正、放电为负（tag13 充电 -1.25A、tag15 放电 2.5A）。
+        assertEquals(-3.75, r.current)
         assertEquals(0, r.soc)
         assertEquals(100.5, r.totalCapAh)
         assertEquals(0.0, r.remainCapAh)
@@ -106,7 +107,7 @@ class MingtangProtocolTest {
         val charging = p.onNotification(live(
             voltage, soc, tlv(13, "000009C4"), tlv(15, "FFFFFB1E"), tlv(3, "02"),
         ), 10).single()
-        assertEquals(-3.75, charging.current)
+        assertEquals(3.75, charging.current)
         assertEquals("2", charging.identity["cellCount"])
     }
 

@@ -136,7 +136,7 @@ class LuXingProtocol : MeterProtocol {
         r.u8()                                   // soh
 
         val voltage = if (sysVolRaw == 0xFFFFFFFFL) null else sysVolRaw / 1000.0
-        val current = if (sysCurrRaw == 0x7FFFFFFFL) null else sysCurrRaw.toInt() / 100.0
+        val current = if (sysCurrRaw == 0x7FFFFFFFL) null else -sysCurrRaw.toInt().toDouble() / 100.0
         val temps = buildList {
             if (mosTempNum > 0) add("MOS" to mosTemp.toDouble())
             if (balaTempNum > 0) add("均衡" to balaTemp.toDouble())
@@ -147,7 +147,8 @@ class LuXingProtocol : MeterProtocol {
         return MeterReading(
             totalVoltage = voltage,
             current = current,
-            power = if (powerRaw == 32767) null else powerRaw,
+            // 与电流统一为充电正、放电负；0x7FFF 仍是“未上报”哨兵。
+            power = if (powerRaw == 32767) null else -powerRaw,
             soc = soc,
             totalCapAh = ratedAh,
             // 剩余容量官方口径 = SOC × 额定容量（EM02.js：`(q/100*j).toFixed(1)`，q=soc、
