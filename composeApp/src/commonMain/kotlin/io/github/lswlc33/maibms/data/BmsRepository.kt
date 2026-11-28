@@ -185,25 +185,33 @@ class BmsRepository(
     private var meterFirstReadingAt = 0L
 
     /** 载入快照进入预览：停连接、停轮询，之后任何帧都进不来（防护口见各挂点） */
-    suspend fun enterPreview(s: BmsSnapshot) = connectionGuard.withLock {
-        BmsLog.i("SNAP", "进入快照预览：${s.deviceName}（${s.timeLabel}），自动连接停用直到重启")
-        previewActive.value = true   // 先置位再动手，挡住断开过程中的一切回灌
-        _connectionIntentActive.value = false
-        refreshMonitorNotification(force = true)
-        previewLabel.value = s.deviceName.ifBlank { null }?.let { "$it · ${s.timeLabel}" } ?: s.timeLabel
-        stopSessionWork()
-        transport.disconnect()
-        manualDisconnect.value = true
-        // 刻意不写 AppStore.autoReconnect=false：重启后要不要自动连回设备，按用户原来的开关状态来
-        MockBms.restoreSnapshot(s)
+    suspend fun enterPreview(s: BmsSnapshot) {
+        connectionGuard.withLock {
+            currentCoroutineContext().ensureActive()
+            // 会话一旦开始失效，页面离开也要完成断开与数据恢复，不能只留下预览标记。
+            withContext(NonCancellable) {
+                BmsLog.i("SNAP", "进入快照预览：${s.deviceName}（${s.timeLabel}），自动连接停用直到重启")
+                previewActive.value = true   // 先置位再动手，挡住断开过程中的一切回灌
+                _connectionIntentActive.value = false
+                refreshMonitorNotification(force = true)
+                previewLabel.value = s.deviceName.ifBlank { null }?.let { "$it · ${s.timeLabel}" } ?: s.timeLabel
+                stopSessionWork()
+                transport.disconnect()
+                manualDisconnect.value = true
+                // 重启仍沿用用户原有的自动重连偏好。
+                MockBms.restoreSnapshot(s)
+            }
+        }
+        // 同 dispatcher 的 NonCancellable 返回不保证抛出取消；不要继续执行调用者的页面回调。
+        currentCoroutineContext().ensureActive()
     }
 
     /**
      * 退出快照预览：清掉预览态回到未连接空态。自动连接依旧停用（与进入预览时的承诺一致，
      * 重启才恢复）；恢复连接走界面右上角「＋」或历史设备，跟普通未连接一个路径。
      */
-    suspend fun exitPreview() {
-        if (!previewActive.value) return
+    suspend fun exitPreview() = connectionGuard.withLock {
+        if (!previewActive.value) return@withLock
         BmsLog.i("SNAP", "退出快照预览，回到未连接空态")
         previewActive.value = false   // 先撤防护再清数据，顺序与 enterPreview 相反
         previewLabel.value = null
@@ -1286,6 +1294,11 @@ class BmsRepository(
             return null
         }
         val d = CompletableDeferred<ParsedFrame>()
+        // 看线上请求功能码，不依赖原始请求调用方声明的应答类型。
+        val needsLogPermission = frame.firstOrNull() == Proto.HEAD && when ((frame.getOrNull(2)?.toInt() ?: -1) and 0xFF) {
+            Proto.FC_LOG, Proto.FC_PROTECT_NUM -> true
+            else -> false
+        }
         withLock(sessionLock) {
             checkSession(expectedSession)
             awaiting = d
@@ -1293,8 +1306,9 @@ class BmsRepository(
             expectReg = expectedReg
         }
         try {
-            BmsLog.frame("TX", "→", frame.size) { Frame.hexForLog(frame) }
             checkSession(expectedSession)
+            if (needsLogPermission && !hasLogPermission()) return null
+            BmsLog.frame("TX", "→", frame.size) { Frame.hexForLog(frame) }
             transport.write(frame)
             val r = withTimeoutOrNull(timeoutMs) { d.await() }
             checkSession(expectedSession)
@@ -1654,13 +1668,15 @@ class BmsRepository(
     private class EventLogToken(val session: Session)
     private var eventLogToken: EventLogToken? = null
 
+    private fun hasLogPermission(): Boolean = Perm.canReadLogs(MockBms.status.value.permissionLevel)
+
     private fun checkEventLog(token: EventLogToken) {
         checkSession(token.session)
         if (eventLogToken !== token) throw CancellationException("日志读取已结束")
     }
 
     private fun beginEventLog(more: Boolean): EventLogToken? = withLock(sessionLock) {
-        if (eventLogToken != null || (more && MockBms.eventLogAtEnd.value)) return@withLock null
+        if (!hasLogPermission() || eventLogToken != null || (more && MockBms.eventLogAtEnd.value)) return@withLock null
         checkSession(session)
         EventLogToken(session).also {
             eventLogToken = it
@@ -1670,8 +1686,12 @@ class BmsRepository(
     }
 
     /** 序号必须严格回显，迟到的前一条记录不能满足下一条请求。 */
-    suspend fun readEventLog(fromIndex: Int, batch: Int = EVENT_LOG_PAGE): EventLogPage =
-        readEventLogInSession(fromIndex, batch, session)
+    suspend fun readEventLog(fromIndex: Int, batch: Int = EVENT_LOG_PAGE): EventLogPage {
+        if (!hasLogPermission()) {
+            return EventLogPage(emptyList(), fromIndex, atEnd = false, failed = false)
+        }
+        return readEventLogInSession(fromIndex, batch, session)
+    }
 
     private suspend fun readEventLogInSession(
         fromIndex: Int, batch: Int, expected: Session, token: EventLogToken? = null,
@@ -1692,7 +1712,7 @@ class BmsRepository(
                 )
                 if (r == null) {
                     // 无应答：可能是设备不支持/到边界后不回空记录。不推进序号，下次可原样重试
-                    BmsLog.w("LOG", "日志第 $idx 条无应答（${EVENT_LOG_TIMEOUT_MS}ms 超时）")
+                    if (hasLogPermission()) BmsLog.w("LOG", "日志第 $idx 条无应答（${EVENT_LOG_TIMEOUT_MS}ms 超时）")
                     failed = true
                     break
                 }
@@ -1721,6 +1741,7 @@ class BmsRepository(
     }
 
     private suspend fun readProtectCountersInSession(expected: Session): List<Int>? {
+        if (!hasLogPermission()) return null
         val r = requestInSession(
             io.github.lswlc33.maibms.protocol.EventLogCodec.countersRequest(), Proto.RSP_PROTECT_NUM,
             expectedReg = 0, timeoutMs = EVENT_LOG_TIMEOUT_MS, expectedSession = expected,
@@ -1754,6 +1775,7 @@ class BmsRepository(
             val counters = if (!more) readProtectCountersInSession(active.session) else null
             return withLock(sessionLock) {
                 checkEventLog(active)
+                if (!hasLogPermission()) return@withLock -1
                 if (page.records.isNotEmpty() || !page.failed) {
                     MockBms.eventLog.value = (have + page.records).distinctBy { it.index }.sortedBy { it.index }
                     MockBms.eventLogAtEnd.value = page.atEnd

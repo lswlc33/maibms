@@ -112,6 +112,7 @@ class RepositoryTransactionsTest {
             assertTrue(waitUntil { transport.incoming.subscriptionCount.value > 0 })
             repo.connectTo(addressA, DeviceFamily.Ant)
             assertTrue(waitUntil { repo.linkState.value == LinkState.Connected })
+            MockBms.applyPermission(transport.engine.currentPermission)
             body(worker, repo, transport)
         } finally {
             worker.coroutineContext[Job]?.cancelAndJoin()
@@ -394,6 +395,32 @@ class RepositoryTransactionsTest {
         byteArrayOf(0, 0, 1, code.toByte(), 1, 0, 0, 0, 3, 0, 50, 0), 12,
     )
 
+    @Test fun deniedEventLogAndCounterReadsDoNotDispatchFrames() = withRepo { repo, transport ->
+        MockBms.applyPermission(0)
+        val beforeWrites = transport.writes().size
+        val beforeEvents = MockBms.eventLog.value
+        val beforeCounters = MockBms.protectCounters.value
+
+        assertEquals(-1, repo.refreshEventLog())
+        assertEquals(-1, repo.loadMoreEventLog())
+        assertEquals(emptyList(), repo.readEventLog(0).records)
+        assertNull(repo.readProtectCounters())
+        assertNull(
+            repo.requestAndAwait(
+                EventLogCodec.request(0), Proto.RSP_LOG, expectedReg = 0,
+            ),
+        )
+        assertNull(
+            repo.requestAndAwait(
+                EventLogCodec.countersRequest(), Proto.RSP_PROTECT_NUM, expectedReg = 0,
+            ),
+        )
+        assertEquals(beforeWrites, transport.writes().size, "权限不足时日志/计数器路径不得发帧")
+        assertEquals(beforeEvents, MockBms.eventLog.value)
+        assertEquals(beforeCounters, MockBms.protectCounters.value)
+        assertFalse(MockBms.eventLogLoading.value)
+    }
+
     @Test fun lateWrongIndexCannotAdvancePageAndConcurrentRefreshIsRejected() = withRepo { repo, transport ->
         val second = Gate()
         transport.script = { req, _ ->
@@ -446,6 +473,7 @@ class RepositoryTransactionsTest {
         old.release.complete(Unit)
         switch.result()
         assertTrue(waitUntil { repo.linkState.value == LinkState.Connected })
+        MockBms.applyPermission(transport.engine.currentPermission)
         val readB = async { repo.refreshEventLog() }
         fresh.awaitEntered()
         assertEquals(-1, readA.result())

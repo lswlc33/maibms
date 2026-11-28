@@ -3,6 +3,8 @@ package io.github.lswlc33.maibms.data
 import io.github.lswlc33.maibms.transport.BleChannel
 import io.github.lswlc33.maibms.transport.DeviceFamily
 import io.github.lswlc33.maibms.protocol.board.BoardSetting
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -119,6 +121,12 @@ object AppStore {
 
     // ---- 数据快照（JSON 全文存 KV；索引行管理列表，新在前，上限自动滚动） ----
 
+    private val snapshotLock = PlatformLock()
+    private val _snapshotRevision = MutableStateFlow(0L)
+
+    /** 最新快照存储修订号：允许合并连续变更，收到后重读列表；同 id 覆盖也会递增。 */
+    val snapshotRevision = _snapshotRevision.asStateFlow()
+
     /** 连接完成全量同步后是否自动记录快照（默认开） */
     var snapshotEnabled: Boolean
         get() = get(KEY_SNAP_ENABLED) != "0"
@@ -137,23 +145,25 @@ object AppStore {
         put(snapKey(id), json)
         previous.filterNot { it in merged }.forEach { put(snapKey(it), null) }
         put(KEY_SNAP_INDEX, merged.joinToString(","))
+        _snapshotRevision.value += 1L
     }
 
     fun deleteSnapshot(id: Long) = withLock(snapshotLock) {
         put(snapKey(id), null)
         put(KEY_SNAP_INDEX, snapshotIds().filterNot { it == id }.joinToString(",").ifBlank { null })
+        _snapshotRevision.value += 1L
     }
 
     fun clearSnapshots() = withLock(snapshotLock) {
         snapshotIds().forEach { put(snapKey(it), null) }
         put(KEY_SNAP_INDEX, null)
+        _snapshotRevision.value += 1L
     }
 
-    private val snapshotLock = PlatformLock()
-
     /** 全部已存快照（解码失败的残条跳过）；级联删除与快照列表页共用 */
-    fun loadSnapshots(): List<BmsSnapshot> =
-        snapshotIds().mapNotNull { id -> loadSnapshotJson(id)?.let { SnapshotCodec.decode(it) } }
+    fun loadSnapshots(): List<BmsSnapshot> = withLock(snapshotLock) {
+        snapshotIds().mapNotNull { id -> loadSnapshotJson(id) }
+    }.mapNotNull { SnapshotCodec.decode(it) }
 
     /** 删除某设备名下的全部快照（历史设备删除时级联调用） */
     fun deleteSnapshotsForDevice(address: String) {

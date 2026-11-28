@@ -2,10 +2,16 @@ package io.github.lswlc33.maibms.data
 
 import io.github.lswlc33.maibms.transport.LinkState
 import io.github.lswlc33.maibms.transport.MockBmsEngine
+import io.github.lswlc33.maibms.transport.BmsTransport
 import io.github.lswlc33.maibms.transport.MockBmsTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.test.Test
@@ -64,6 +70,47 @@ class UiPreviewSnapshotTest {
                 // 预览中连接被拒（防护口不变）
                 repo.connect(null)
                 assertTrue(repo.linkState.value != LinkState.Connected)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun cancelledPreviewCompletesAtomicallyWithoutReturningToAbandonedPage() {
+        val scope = CoroutineScope(Dispatchers.Default)
+        var navigationCalled = false
+        try {
+            runBlocking {
+                val engine = MockBmsEngine(scope)
+                val base = MockBmsTransport(engine, scope)
+                val repo = BmsRepository(scope, engine)
+                repo.setRealTransport(base)
+                repo.start()
+                val entered = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                val gated = object : BmsTransport by base {
+                    override suspend fun disconnect() {
+                        entered.complete(Unit)
+                        release.await()
+                        base.disconnect()
+                    }
+                }
+                repo.setRealTransport(gated)
+                val attempt = launch {
+                    repo.enterPreview(snap)
+                    currentCoroutineContext().ensureActive()
+                    navigationCalled = true
+                }
+                withTimeout(3_000) { entered.await() }
+                attempt.cancel()
+                release.complete(Unit)
+                withTimeout(3_000) { attempt.join() }
+                assertTrue(repo.previewActive.value)
+                assertTrue(repo.manualDisconnect.value)
+                assertEquals(snap.status.totalVoltage, MockBms.status.value.totalVoltage, 1e-9)
+                assertEquals(snap.status.cells.size, MockBms.status.value.cells.size)
+                assertFalse(MockBms.connected.value)
+                assertFalse(navigationCalled)
             }
         } finally {
             scope.cancel()
