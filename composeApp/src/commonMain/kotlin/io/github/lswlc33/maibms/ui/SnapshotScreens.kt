@@ -21,7 +21,6 @@ import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.basic.Text as CouiText
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
@@ -56,7 +55,7 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
 
     CouiPageScaffold(
         title = "快照",
-        subtitle = "连接完成全量同步后自动记录 · 未连接时可回看",
+        subtitle = "连接后自动记录快照",
         onBack = onBack,
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
@@ -73,7 +72,6 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
                     end = pagePadding.calculateRightPadding(layoutDirection) + 12.dp,
                     bottom = pagePadding.calculateBottomPadding(),
                 ),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
                 SnapshotGroup(title = "自动记录", tail = if (snapEnabled) "开" else "关") {
                     item(key = "snapshot-auto-record") {
@@ -88,13 +86,18 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
                         )
                     }
                 }
-                InfoBanner(
-                    if (snapEnabled) "每次连接完成参数区同步后记录一张（同一连接只保留最新），最多 ${20} 张"
-                    else "已关闭：不再自动记录，已保存的快照仍可预览",
-                    kind = if (snapEnabled) "info" else "warn",
-                )
-                if (previewing) {
-                    InfoBanner("正在预览快照 · ${previewLabel ?: ""}（自动连接已停用，重启应用恢复）", kind = "info")
+                Column(
+                    Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    InfoBanner(
+                        if (snapEnabled) "每次连接完成参数区同步后记录一张（同一连接只保留最新），最多 ${20} 张"
+                        else "已关闭：不再自动记录，已保存的快照仍可预览",
+                        kind = if (snapEnabled) "info" else "warn",
+                    )
+                    if (previewing) {
+                        InfoBanner("正在预览快照 · ${previewLabel ?: ""}（自动连接已停用，重启应用恢复）", kind = "info")
+                    }
                 }
                 SnapshotGroup(title = "已保存快照", tail = snapshots.size.toString()) {
                     if (snapshots.isEmpty()) {
@@ -221,7 +224,7 @@ private fun ConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    OverlayDialog(show = true, title = title, summary = body, onDismissRequest = onDismiss) {
+    AppBottomSheet(show = true, title = title, summary = body, onDismissRequest = onDismiss) {
         DialogButtonBar(
             negative = null,
             positive = DialogButtonBarAction("取消", onClick = onDismiss),

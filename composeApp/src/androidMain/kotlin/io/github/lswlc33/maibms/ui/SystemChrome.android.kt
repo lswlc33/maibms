@@ -18,21 +18,18 @@ actual fun systemBarsImmersive(immersive: Boolean) {
     else controller.show(WindowInsetsCompat.Type.systemBars())
 }
 
-/**
- * 状态栏图标颜色跟**应用**主题（不是系统主题）：`enableEdgeToEdge()` 默认按系统夜景配色，
- * 应用外观设成跟系统错开时（深色系统 + 浅色应用），状态栏会给白字压浅色顶栏。
- * 这里用 isAppearanceLightStatusBars 显式定：浅色应用 = 深色图标。「跟随系统」交回
- * enableEdgeToEdge 的默认行为（按系统夜间模式），与之前真机验收过的表现一致。
- */
+/** 状态栏和导航栏图标跟随应用外观，避免强制外观与系统夜间模式不一致时失去对比度。 */
 actual fun systemBarsAppearance(appearance: AppAppearance) {
     val activity = AndroidApp.activity ?: return
-    WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        .isAppearanceLightStatusBars = when (appearance) {
+    val lightBars = when (appearance) {
         AppAppearance.Light -> true
         AppAppearance.Dark -> false
         AppAppearance.System -> activity.resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES
     }
+    val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+    controller.isAppearanceLightStatusBars = lightBars
+    controller.isAppearanceLightNavigationBars = lightBars
 }
 
 actual fun screenCornerRadius(): Dp {

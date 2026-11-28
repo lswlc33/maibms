@@ -37,10 +37,11 @@ import io.github.suqi8.coui.kmp.basic.ButtonDefaults as CouiButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
 import io.github.suqi8.coui.kmp.basic.Text as CouiText
 import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -51,13 +52,39 @@ private fun ConfigCouiSection(
     tail: String? = null,
     content: CardListGroupScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        if (title != null) {
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { SectionHeader(title, tail) }
-        }
+    Column(Modifier.fillMaxWidth()) {
+        if (title != null) SectionHeader(title, tail)
         Card(Modifier.fillMaxWidth()) {
             CardListGroup(content = content)
         }
+    }
+}
+
+@Composable
+private fun ConfigWriteAccessTrailing(
+    level: Int,
+    access: WriteAccess,
+    onClick: () -> Unit,
+) {
+    val foreground = when (access) {
+        WriteAccess.EDIT -> COUITheme.colorScheme.green
+        WriteAccess.READ_ONLY -> warnPair().second
+        WriteAccess.DENIED -> COUITheme.colorScheme.labelSecondary
+    }
+    val levelText = if (level <= 0) "未校验" else "$level 级"
+    CouiButton(
+        minWidth = 0.dp,
+        minHeight = 40.dp,
+        insideMargin = PaddingValues(horizontal = 8.dp),
+        colors = CouiButtonDefaults.buttonColors(color = androidx.compose.ui.graphics.Color.Transparent),
+        onClick = onClick,
+    ) {
+        CouiText(
+            "${access.label} · $levelText",
+            style = COUITheme.textStyles.bodyS,
+            color = foreground,
+            maxLines = 1,
+        )
     }
 }
 
@@ -117,8 +144,8 @@ fun ConfigHomeScreen(
             else -> "保护板参数 · 已读回 ${live.size} 项"
         },
         bottomPadding = bottomPadding,
-        // 写权限状态 + 等级数字：等级不再单独挂横幅，点任一个都能换级
-        trailing = { WriteAccessTrailing(permissionLevel, WriteAccess.of(permissionLevel, connected), onOpenPerm) },
+        // 状态与等级合为单个同字号入口，点击后校验权限。
+        trailing = { ConfigWriteAccessTrailing(permissionLevel, WriteAccess.of(permissionLevel, connected), onOpenPerm) },
     ) {
         UnconfirmedWriteBanner()
         when {
@@ -208,9 +235,9 @@ fun ParamGroupScreen(
 
     ScreenScaffold(
         title = groupName,
-        subtitle = "地址 ${range.first}~${range.last} · ${defs.size} 项 · 倍率见条目",
+        subtitle = "${defs.size} 项参数 · 点击条目查看或编辑",
         onBack = onBack,
-        trailing = { WriteAccessTrailing(permissionLevel, access, onOpenPerm) },
+        trailing = { ConfigWriteAccessTrailing(permissionLevel, access, onOpenPerm) },
     ) {
         UnconfirmedWriteBanner()
         if (reading) InfoBanner("读取中…", kind = "info")
@@ -323,7 +350,7 @@ fun ControlToolsScreen(
         title = "控制与工具",
         subtitle = "全部命令执行前需确认 · 高危项需输入确认",
         onBack = onBack,
-        trailing = { WriteAccessTrailing(permissionLevel, access, onOpenPerm) },
+        trailing = { ConfigWriteAccessTrailing(permissionLevel, access, onOpenPerm) },
     ) {
         UnconfirmedWriteBanner()
         // 只说「为什么现在点了会失败」的一次性原因；等级本身右上角数字标识里常显
@@ -353,19 +380,31 @@ fun ControlToolsScreen(
                 fire(if (on) ControlCmd.BALANCE_ON else ControlCmd.BALANCE_OFF)
             }
             item(key = "charge-switch") {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    SwitchSettingRow("充电开关", chargeOn, toggleEnabled, unknown = !hasData, onChange = toggleCharge)
-                }
+                SwitchSettingRow(
+                    title = "充电开关",
+                    checked = chargeOn,
+                    enabled = toggleEnabled,
+                    unknown = !hasData,
+                    onChange = toggleCharge,
+                )
             }
             item(key = "discharge-switch") {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    SwitchSettingRow("放电开关", dischargeOn, toggleEnabled, unknown = !hasData, onChange = toggleDischarge)
-                }
+                SwitchSettingRow(
+                    title = "放电开关",
+                    checked = dischargeOn,
+                    enabled = toggleEnabled,
+                    unknown = !hasData,
+                    onChange = toggleDischarge,
+                )
             }
             item(key = "balance-switch") {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    SwitchSettingRow("均衡开关", balanceOn, toggleEnabled, unknown = !hasData, onChange = toggleBalance)
-                }
+                SwitchSettingRow(
+                    title = "均衡开关",
+                    checked = balanceOn,
+                    enabled = toggleEnabled,
+                    unknown = !hasData,
+                    onChange = toggleBalance,
+                )
             }
             controlCommandPreference("强制开启充电", ControlCmd.FORCE_CHARGE, fire)
         }
@@ -430,7 +469,7 @@ fun ParamEditDialog(
     item: io.github.lswlc33.maibms.data.ParamItem,
     onDismiss: () -> Unit,
     onWrite: (Int) -> Unit = {},
-    /** 只读预览：隐藏输入与写入按钮，只展示当前值、范围与地址 */
+    /** 只读预览：隐藏输入与写入按钮，技术诊断信息需显式展开 */
     readOnly: Boolean = false,
     /** 只读原因（权限不足 / 参数本身是设备状态量） */
     readOnlyNote: String? = null,
@@ -449,6 +488,7 @@ fun ParamEditDialog(
     var input by remember(item.addr) { mutableStateOf(currentValue.takeIf { it.toDoubleOrNull()?.isFinite() == true } ?: "") }
     var pickedRaw by remember(item.addr) { mutableStateOf(currentRaw) }
     var submitted by remember(item.addr) { mutableStateOf(false) }
+    var advancedInfo by remember(item.addr) { mutableStateOf(false) }
     val dict = def?.dict
     val preview = readOnly || def?.readOnly == true || def == null
     val denial = when {
@@ -472,11 +512,16 @@ fun ParamEditDialog(
     val changed = parsed.rawValue != null && parsed.rawValue != currentRaw?.toInt()
     val canSubmit = !preview && !busy && !submitted && changed && error == null
 
-    OverlayDialog(show = true, onDismissRequest = onDismiss) {
+    val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
+    AppBottomSheet(
+        show = true, onDismissRequest = onDismiss,
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                    .clip(RoundedCornerShape(22.dp)).background(COUITheme.colorScheme.cardBackground).padding(18.dp)
+                    .padding(18.dp)
             ) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     CouiText(item.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
@@ -490,7 +535,6 @@ fun ParamEditDialog(
                                 RadioButtonPreference(
                                     title = text,
                                     selected = pickedRaw == code,
-                                    summary = "0x%X".fmt(code),
                                     enabled = !busy && !submitted,
                                     onClick = { pickedRaw = code },
                                 )
@@ -506,8 +550,30 @@ fun ParamEditDialog(
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                         }
                     }
-                    CouiText(if (def == null) "地址 ${item.addr}" else "范围 ${ParamTable.rangeText(def)} · 地址 ${item.addr} · 倍率 ${def.scale}",
-                        fontSize = 10.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 8.dp))
+                    ExpandableGroupHeader(
+                        title = "高级信息",
+                        expanded = advancedInfo,
+                        onExpandedChange = { advancedInfo = it },
+                    )
+                    ExpandableGroupContent(expanded = advancedInfo) {
+                        CouiText(
+                            if (def == null) "诊断地址 ${item.addr}"
+                            else "诊断范围 ${ParamTable.rangeText(def)} · 地址 ${item.addr} · 倍率 ${def.scale}",
+                            fontSize = 10.sp,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        if (dict != null) {
+                            CouiText(
+                                "枚举映射：" + dict.entries.joinToString(" · ") { (code, text) -> "$text = 0x%X".fmt(code) },
+                                fontSize = 10.sp,
+                                color = COUITheme.colorScheme.labelSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
                     if (error != null) CouiText(error, fontSize = 11.sp, color = COUITheme.colorScheme.error,
                         modifier = Modifier.padding(top = 6.dp))
                     else if (!preview && parsed.actualValue != null) CouiText("实际写入 ${parsed.actualValue} ${item.unit}",
@@ -516,7 +582,7 @@ fun ParamEditDialog(
                     if (busy || submitted) CouiText("正在提交修改，请等待设备确认…", fontSize = 11.sp,
                         color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 6.dp))
                 }
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+                Row(Modifier.fillMaxWidth().testTag("parameter-actions").padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
                     if (preview && onOpenPerm != null && def?.readOnly != true && connected) {
                         CouiTextButton(
                             text = "去校验",

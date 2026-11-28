@@ -28,6 +28,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.Chip
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.lswlc33.maibms.data.AppStore
 import io.github.lswlc33.maibms.data.BmsLog
 import io.github.lswlc33.maibms.data.MockBms
@@ -42,11 +47,11 @@ import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults as CouiButtonDefaults
+import androidx.compose.ui.platform.testTag
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Text as CouiText
-import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 
 /**
  * 首屏耗时 Toast 的上限：只有 20s 内出数才弹。
@@ -110,6 +115,7 @@ fun DashboardScreen(
     val linkLost = link == io.github.lswlc33.maibms.transport.LinkState.Connected && stalled
     val linkDown = link != io.github.lswlc33.maibms.transport.LinkState.Connected
     val showGuide = showScanEntry && shouldShowConnectionGuide(link, status.hasData, previewing)
+    val layout = dashboardLayoutFor(uiScaleState.value)
 
     // 仪表视图（横屏表盘）：**只按宽高比自动进入**（宽 ≥ 高 × 1.2，见 ClusterMode）——
     // 手机/平板横屏、拉宽的桌面窗口自动进；正方形屏与大竖屏不进（表盘在那种窗口里只能压成
@@ -118,14 +124,14 @@ fun DashboardScreen(
         if (useClusterLayout(maxWidth, maxHeight) && !showGuide) {
             ClusterDashboard(status, onExit = { exitCluster() })
         } else {
-        Column(Modifier.fillMaxSize()) {
-            SmallTopAppBar(
-                title = "麻衣 BMS",
-                color = COUITheme.colorScheme.backgroundWithCard,
-                actions = {
+        CouiPageScaffold(
+            title = "麻衣 BMS",
+            topBarStyle = CouiTopBarStyle.Small,
+            actions = {
                     if (!showGuide) {
                         CouiTextButton(
                             text = "仪表视图",
+                            colors = CouiButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.labelSecondary),
                             onClick = {
                                 enterCluster()
                                 if (supportsOrientationLock) showSystemToast("已进入仪表视图 · 转到横屏更完整")
@@ -137,8 +143,9 @@ fun DashboardScreen(
                             CouiText("＋", fontSize = 21.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                },
-            )
+            },
+        ) { page ->
+        Column(Modifier.fillMaxSize().padding(page.contentPadding)) {
             if (showGuide) {
                 DashboardConnectionGuide(
                     reconnecting = connectionIntentActive && !manual,
@@ -146,7 +153,7 @@ fun DashboardScreen(
                     deviceName = status.deviceName,
                     connectHint = connectHint,
                     bottomPadding = bottomPadding,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).couiPageScroll(page),
                 )
             } else {
             // 中继信息卡（电量计模式）的两态都从这一条判据出：品牌/名称/MAC 任一报到才算有这张卡；
@@ -156,8 +163,8 @@ fun DashboardScreen(
             val relayFolded = hasRelay && relayCollapsed
             // 卡1：电池大卡置顶固定（用户要求：始终显示，不随列表滚动）
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(layout.cardGap)
             ) {
                 BatteryCard(
                     status = status,
@@ -180,11 +187,9 @@ fun DashboardScreen(
                 }
                 // 链路状态横幅也跟着固定：它是卡1状态的直接延续，不该滚走
                 when {
-                    previewing -> InfoBanner(
-                        "正在预览快照 · ${previewLabel ?: ""} · 自动连接已停用，重启应用恢复",
-                        kind = "info",
-                        action = "退出快照",
-                        onAction = { scope.launch { repo.exitPreview() } },
+                    previewing -> PreviewStatusStrip(
+                        previewLabel = previewLabel,
+                        onExit = { scope.launch { repo.exitPreview() } },
                     )
                     manual && !status.connected ->
                         InfoBanner("已断开连接 · 点右上角「＋」重新选择设备", kind = "info")
@@ -198,7 +203,7 @@ fun DashboardScreen(
                 }
             }
             // 电量计模式：这台中继器正在中继哪块保护板（品牌/名称/MAC）。
-            // **单独一块、不再塞进上面的固定头部**：收起动画要连它上方的 8dp 间距一起收掉，
+            // **单独一块、不再塞进上面的固定头部**：收起动画要连它上方的 16dp 间距一起收掉，
             // 否则动画结束时（高度归零那一帧）剩下的那段空隙会突然消失，下面整片内容会跳一下。
             // 展开时它仍在固定头部下方、不随列表滚动——连带间距与原先完全一致。
             AnimatedVisibility(
@@ -206,7 +211,7 @@ fun DashboardScreen(
                 enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
                 exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(120)),
             ) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp)) {
                     RelayBoardCard(
                         family.label, status.relayBoardBrand, status.relayBoardName, status.relayBoardMac,
                         onCollapse = { setRelayCollapsed(true) },
@@ -214,9 +219,9 @@ fun DashboardScreen(
                 }
             }
             Column(
-                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp).padding(top = 8.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.fillMaxWidth().weight(1f).couiPageScroll(page).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp).padding(top = layout.cardGap, bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(layout.cardGap)
             ) {
                 // 卡2：状态与容量
                 StatusCapacityCard(status)
@@ -235,7 +240,7 @@ fun DashboardScreen(
                 )
                 // 趋势 + 控制
                 if (caps.antDetails || status.trendCurrent.size >= 2 || status.trendVolt.size >= 2) SectionCard {
-                    SectionHeader("趋势 · 近 1 分钟", tail = "— 电流 ─ 电压")
+                    DashboardCardHeader("趋势 · 近 1 分钟", tail = "━ 电流  ┄ 电压")
                     if (status.trendCurrent.size < 2 && status.trendVolt.size < 2) {
                         Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
                             CouiText(
@@ -251,6 +256,7 @@ fun DashboardScreen(
                     if (caps.controlCharge || caps.controlDischarge) ControlButtonsRow(
                         chargeOn = chargeOn,
                         dischargeOn = dischargeOn,
+                        unknown = !status.hasData,
                         onCharge = {
                             if (canWrite) onControlConfirm(
                                 if (chargeOn) io.github.lswlc33.maibms.protocol.ControlCmd.CHARGE_OFF
@@ -289,14 +295,15 @@ fun DashboardScreen(
             }
         }
         }
+        }
     }
 }
 
 @Composable
 fun TrendLines(current: List<Float>, volt: List<Float>) {
-    // 照截图：彩线 + 同色渐变面积 + 线尾圆点；电流=主色绿，电压=图表蓝
-    val currentColor = COUITheme.colorScheme.primary
-    val voltColor = BmsColors.ChartBlue
+    // 电流/电压用语义色并辅以实线/虚线，切换蓝色主题后仍可区分。
+    val currentColor = COUITheme.colorScheme.green
+    val voltColor = COUITheme.colorScheme.blue
     val grid = COUITheme.colorScheme.divider
     val cutout = COUITheme.colorScheme.cardBackground   // draw lambda 不是 @Composable，颜色先取出来
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(56.dp)) {
@@ -319,7 +326,7 @@ fun TrendLines(current: List<Float>, volt: List<Float>) {
                 )
             )
         }
-        fun line(data: List<Float>, color: Color) {
+        fun line(data: List<Float>, color: Color, dashed: Boolean = false) {
             if (data.size < 2) return
             val path = androidx.compose.ui.graphics.Path()
             val ps = pts(data)
@@ -330,6 +337,9 @@ fun TrendLines(current: List<Float>, volt: List<Float>) {
                     width = 3.5f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
                     join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    pathEffect = if (dashed) androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                        floatArrayOf(8.dp.toPx(), 5.dp.toPx()),
+                    ) else null,
                 )
             )
             // 线尾圆点（截图里的那个空心圆点）
@@ -344,8 +354,32 @@ fun TrendLines(current: List<Float>, volt: List<Float>) {
         }
         area(volt, voltColor)
         area(current, currentColor)
-        line(volt, voltColor)
+        line(volt, voltColor, dashed = true)
         line(current, currentColor)
+    }
+}
+
+@Composable
+private fun PreviewStatusStrip(previewLabel: String?, onExit: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().testTag("preview-status-strip")
+            .clip(RoundedCornerShape(12.dp))
+            .background(COUITheme.colorScheme.primary.copy(alpha = .08f))
+            .padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            CouiText(previewLabel?.takeIf { it.isNotBlank() }?.let { "正在预览 · $it" } ?: "正在预览快照",
+                fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                color = COUITheme.colorScheme.labelPrimary, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            CouiText("自动连接已停用 · 重启后恢复", fontSize = 10.sp,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        CouiTextButton(text = "退出", onClick = onExit,
+            colors = CouiButtonDefaults.textButtonColorsBorderless())
     }
 }
 
@@ -376,15 +410,17 @@ fun ScanDialog(onDismiss: () -> Unit, onConnect: (String, io.github.lswlc33.maib
         supportHint = null
         io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily)
     }
-    OverlayDialog(
+    val dialogBlur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
+    AppBottomSheet(
         show = true,
+        showInMaxHeight = true,
         onDismissRequest = onDismiss,
+        backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
+        backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
         content = {
-            BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(COUITheme.colorScheme.cardBackground)
                         .padding(18.dp),
                 ) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -425,47 +461,44 @@ fun ScanDialog(onDismiss: () -> Unit, onConnect: (String, io.github.lswlc33.maib
                         val history = remember { io.github.lswlc33.maibms.data.DeviceProfiles.all()
                             .sortedByDescending { it.lastConnectedAt } }
                         if (history.isNotEmpty()) {
-                            CouiText("历史设备", fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.padding(top = 2.dp))
-                            history.forEach { p ->
-                                key("history-${p.address}") {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth()
-                                            .clickable { connectSelected(p.address, p.family.takeIf { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
-                                                ?: io.github.lswlc33.maibms.transport.DeviceFamily.matchName(p.name)) }
-                                            .padding(vertical = 6.dp),
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            CouiText(p.displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary)
-                                            CouiText(p.address, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
+                            PreferenceCategory(title = "历史设备")
+                            Card {
+                                CardListGroup {
+                                    history.forEach { profile ->
+                                        item(key = "history-${profile.address}") {
+                                            ArrowPreference(
+                                                title = profile.displayName,
+                                                summary = profile.address.takeUnless { profile.displayName == it },
+                                                onClick = {
+                                                    connectSelected(profile.address,
+                                                        profile.family.takeIf { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
+                                                            ?: io.github.lswlc33.maibms.transport.DeviceFamily.matchName(profile.name))
+                                                },
+                                            )
                                         }
-                                        CouiText("连接 ›", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.primary)
                                     }
                                 }
                             }
-                            HorizontalDivider(color = COUITheme.colorScheme.divider, modifier = Modifier.padding(vertical = 6.dp))
                         }
-                        results.forEach { d ->
-                            key("scan-${d.address}") {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                        .clickable { selected = d.address }
-                                        .heightIn(min = 48.dp)
-                                        .padding(vertical = 7.dp),
-                                ) {
-                                    RadioDot(selected == d.address)
-                                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
-                                        CouiText(d.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary)
-                                        CouiText(
-                                            if (d.family == io.github.lswlc33.maibms.transport.DeviceFamily.Unknown) d.address
-                                            else "${d.address} · ${d.family.label}" +
-                                                (d.advertisedSoc?.let { " · 广播电量 $it%" } ?: ""),
-                                            fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary,
-                                        )
+                        if (results.isNotEmpty()) {
+                            PreferenceCategory(title = "附近设备")
+                            Card {
+                                CardListGroup {
+                                    results.forEach { device ->
+                                        item(key = "scan-${device.address}") {
+                                            RadioButtonPreference(
+                                                title = device.name,
+                                                summary = listOfNotNull(
+                                                    device.address.takeUnless { device.name == it },
+                                                    device.family.label.takeUnless { device.family == io.github.lswlc33.maibms.transport.DeviceFamily.Unknown },
+                                                    device.advertisedSoc?.let { "广播电量 $it%" },
+                                                    "信号 ${device.rssi} dBm",
+                                                ).joinToString(" · "),
+                                                selected = selected == device.address,
+                                                onClick = { selected = device.address },
+                                            )
+                                        }
                                     }
-                                    CouiText("${d.rssi} dBm", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                                 }
                             }
                         }
@@ -502,15 +535,15 @@ fun ScanDialog(onDismiss: () -> Unit, onConnect: (String, io.github.lswlc33.maib
             }
         },
     )
-    OverlayDialog(
+    AppBottomSheet(
         show = needsFamily,
         onDismissRequest = { needsFamily = false },
+        backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
+        backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
         content = {
-            BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(COUITheme.colorScheme.cardBackground)
                         .padding(18.dp),
                 ) {
                     CouiText("选择设备品牌", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
@@ -569,16 +602,18 @@ internal fun safetyChecks(status: io.github.lswlc33.maibms.data.BmsStatus): List
 fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) {
     val status by MockBms.status.collectAsState()
     val caps by MockBms.caps.collectAsState()
+    val dialogBlur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
     if (!caps.antDetails) {
-        OverlayDialog(
+        AppBottomSheet(
             show = true,
+        showInMaxHeight = true,
             onDismissRequest = onDismiss,
+            backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
+            backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
             content = {
-                BoxWithConstraints(Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp)) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
                     Column(
                         Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(COUITheme.colorScheme.cardBackground)
                             .padding(18.dp),
                     ) {
                         CouiText("保护与运行状态", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
@@ -586,7 +621,7 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                         Column(
                             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                                 .padding(top = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             listOf("保护" to status.protectPairs, "告警" to status.alarmPairs, "运行状态" to status.statePairs)
                                 .filter { it.second.isNotEmpty() }.forEach { (title, pairs) ->
@@ -606,14 +641,16 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
         )
         return
     }
-    OverlayDialog(
+    AppBottomSheet(
         show = true,
+        showInMaxHeight = true,
         onDismissRequest = onDismiss,
+        backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
+        backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
         content = {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight).clip(RoundedCornerShape(22.dp))
-                .background(COUITheme.colorScheme.cardBackground).padding(18.dp)
+            Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(18.dp)
         ) {
             CouiText("告警与保护详情", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
             Spacer(Modifier.height(8.dp))
@@ -645,7 +682,6 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                     CouiText(a, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
                     CouiText("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                 }
-                HorizontalDivider(color = COUITheme.colorScheme.divider)
             }
             mosHints.forEach { hint ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -653,7 +689,6 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                     CouiText(hint, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f).padding(start = 9.dp))
                     CouiText("状态", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                 }
-                HorizontalDivider(color = COUITheme.colorScheme.divider)
             }
             if (status.protectPairs.isNotEmpty()) {
                 CouiText("保护动作（设备已限制运行）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelSecondary,
@@ -667,7 +702,6 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                     CouiText(p, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
                     CouiText("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                 }
-                HorizontalDivider(color = COUITheme.colorScheme.divider)
             }
             if (status.hasData && status.alarmPairs.isEmpty() && status.protectPairs.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 StatusDot(BmsColors.OffGray)
@@ -696,8 +730,7 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                         CouiText(label, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
                         CouiText(value, fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary)
                     }
-                    HorizontalDivider(color = COUITheme.colorScheme.divider)
-                }
+                    }
                 if (status.statePairs.isEmpty() && mosRows.isEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         StatusDot(BmsColors.OffGray)
@@ -711,8 +744,7 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                         CouiText(s, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f).padding(start = 9.dp))
                         CouiText("bit $bit", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelSecondary)
                     }
-                    HorizontalDivider(color = COUITheme.colorScheme.divider)
-                }
+                    }
             }
             if (status.hasData) {
                 // 段落标题给显式色：与「普通告警/保护动作/运行状态」各段同款（不写颜色会继承

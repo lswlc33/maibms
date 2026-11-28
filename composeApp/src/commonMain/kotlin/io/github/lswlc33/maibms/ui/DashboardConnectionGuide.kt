@@ -46,17 +46,17 @@ internal fun DashboardConnectionGuide(
     val secondaryText = colors.labelSecondary
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp).padding(top = 8.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 16.dp).padding(bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 顶栏加号中心距右边 33dp；这里扣掉外侧 12dp，箭头落在同一条竖线上。
+        // 顶栏加号中心距右边 33dp；扣掉外侧 16dp 后让箭头保持同一竖线。
         Box(Modifier.fillMaxWidth().height(80.dp)) {
             Column(Modifier.align(Alignment.CenterEnd).padding(end = 112.dp)) {
                 CouiText("添加新设备", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = primary)
                 CouiText("点右上角「＋」", fontSize = 11.sp, color = secondaryText)
             }
             Canvas(Modifier.align(Alignment.TopEnd).width(112.dp).fillMaxHeight().clearAndSetSemantics {}) {
-                val tipX = size.width - 21.dp.toPx()
+                val tipX = size.width - 17.dp.toPx()
                 val tipY = 2.dp.toPx()
                 val curve = Path().apply {
                     moveTo(4.dp.toPx(), size.height - 14.dp.toPx())

@@ -11,6 +11,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.COUIThemeColor
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
+import io.github.suqi8.coui.kmp.theme.ThemeColorSpec
+import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle
 
 internal expect fun platformSupportsDynamicColors(): Boolean
 
@@ -69,9 +71,12 @@ fun BmsTheme(
             colorMode == "monet" && supportsMonet -> ThemeController(
                 colorSchemeMode = if (darkTheme) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight,
             )
+            // keyColor 仅在 Monet 模式参与色板生成；提供种子后不会读取系统壁纸。
             colorMode == "custom" -> ThemeController(
-                colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,
-                themeColor = COUIThemeColor.fromColor(keyColor),
+                colorSchemeMode = if (darkTheme) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight,
+                keyColor = keyColor,
+                colorSpec = ThemeColorSpec.Spec2025,
+                paletteStyle = ThemePaletteStyle.TonalSpot,
             )
             else -> ThemeController(
                 colorSchemeMode = if (darkTheme) ColorSchemeMode.Dark else ColorSchemeMode.Light,
@@ -92,5 +97,5 @@ fun BmsTheme(
     }
 }
 
-/** 大卡圆角（截图风格：无边框扁平卡，20dp） */
-val CardShape: Shape get() = RoundedCornerShape(20.dp)
+/** 独立图形容器与 COUI 卡片保持一致的 24dp 圆角。 */
+val CardShape: Shape get() = RoundedCornerShape(24.dp)

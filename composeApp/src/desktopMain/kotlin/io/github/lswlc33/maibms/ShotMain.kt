@@ -2,6 +2,8 @@
 // 用法：./gradlew :composeApp:shot   ->  build/shots/seeded/run-*/*.png
 //      SHOT_SIZE=360  -> 再按 360x640dp（MI6 窄屏）渲一套，文件名带 -360 后缀
 //      SHOT_UI_SCALE=1.3 -> 按「界面大小」档位渲染（文件名带 -s130 后缀），用来复核四档排版
+//      SHOT_REVIEW=1 -> 单独的 34 张滚动/弹层审阅集，输出 build/shots/review/run-*；不改变标准/合成集
+//      SHOT_REVIEW=1 SHOT_SCENES=review-settings-about-light -> 仅复核指定审阅场景
 // 默认用样例数据；SHOT_SEED=0 渲染无真实 BLE 的离线状态，输出到 build/shots/offline/run-*。
 // 按 docs/05 的布局拼一帧协议合法的 20S 三元锂实时数据（数值取自真机实测），
 // 走 FrameParser → RealtimeDecoder → MockBms 这条与真机完全相同的解码/回填路径。
@@ -9,6 +11,7 @@ package io.github.lswlc33.maibms
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +35,7 @@ import io.github.lswlc33.maibms.transport.ScanDevice
 import io.github.lswlc33.maibms.ui.App
 import io.github.lswlc33.maibms.ui.DialogKind
 import io.github.lswlc33.maibms.ui.Route
+import io.github.lswlc33.maibms.ui.dashboardLayoutFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,12 +50,71 @@ import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** 默认 411x914 dp（主流安卓机），density 2 -> 822x1828 px；可用 SHOT_SIZE 切窄屏档 */
-private var shotW = 411
-private var shotH = 914
+/** Pixel inputs remain exact even when their logical dp dimensions are fractional. */
+internal data class ShotPixelSize(val widthPx: Int, val heightPx: Int)
+
+internal data class ShotViewport(val pixels: ShotPixelSize, val density: Float) {
+    val widthDp: Float get() = pixels.widthPx / density
+    val heightDp: Float get() = pixels.heightPx / density
+    val densityDpi: Int get() = (density * 160f).roundToInt()
+}
+
+internal fun parseShotPixelSizes(spec: String): List<ShotPixelSize> {
+    require(spec.isNotBlank()) { "SHOT_PIXELS must contain at least one WxH size" }
+    return spec.split('/').map { item ->
+        val parts = item.trim().split('x', 'X')
+        require(parts.size == 2) { "Invalid SHOT_PIXELS size: " + item }
+        val width = parts[0].trim().toIntOrNull() ?: error("Invalid SHOT_PIXELS width: " + item)
+        val height = parts[1].trim().toIntOrNull() ?: error("Invalid SHOT_PIXELS height: " + item)
+        require(width > 0 && height > 0) { "SHOT_PIXELS dimensions must be positive: " + item }
+        ShotPixelSize(width, height)
+    }
+}
+
+internal fun viewportForPixels(pixels: ShotPixelSize, density: Float): ShotViewport {
+    require(density.isFinite() && density > 0f) { "SHOT_DENSITY must be finite and positive" }
+    require(pixels.widthPx > 0 && pixels.heightPx > 0) { "Pixel dimensions must be positive" }
+    return ShotViewport(pixels, density)
+}
+
+internal fun coordinateClusters(values: List<Float>, tolerancePx: Float): List<List<Float>> {
+    require(tolerancePx >= 0f)
+    val groups = mutableListOf<MutableList<Float>>()
+    values.sorted().forEach { value ->
+        val current = groups.lastOrNull()
+        if (current == null || value - current.last() > tolerancePx) groups.add(mutableListOf(value))
+        else current.add(value)
+    }
+    return groups.map { it.toList() }
+}
+
+internal enum class RealDeviceRepairKind(val slug: String) {
+    Dashboard("dashboard"), NearbySheet("nearby"),
+    ProtectAlarmSheet("protect-alarm"), OfflineSettings("settings-offline"),
+    NativeAdvanced("native-advanced"), PreviewStrip("preview-strip"),
+}
+
+internal val REAL_DEVICE_REPAIR_SCALES = listOf(0.7f, 0.85f, 1f, 1.15f, 1.3f)
+internal data class RealDeviceRepairSpec(val name: String, val scale: Float, val kind: RealDeviceRepairKind)
+internal val REAL_DEVICE_REPAIR_SCENES: List<RealDeviceRepairSpec> =
+    REAL_DEVICE_REPAIR_SCALES.flatMap { scale ->
+        RealDeviceRepairKind.values().map { kind ->
+            RealDeviceRepairSpec("repair-" + kind.slug + "-s" + (scale * 100f).roundToInt(), scale, kind)
+        }
+    }
+
+/** 默认 411x914 dp，density 2；尺寸环境变量仅影响离屏画布，不修改 App 布局约束。 */
+private var shotW = 411f
+private var shotH = 914f
+private var shotDensity = 2f
+private var shotPixelSize: ShotPixelSize? = null
 private var shotSuffix = ""
-private const val DENSITY = 2f
+private val DENSITY: Float get() = shotDensity
+private fun sceneWidthPx(): Int = shotPixelSize?.widthPx ?: (shotW * DENSITY).toInt()
+private fun sceneHeightPx(): Int = shotPixelSize?.heightPx ?: (shotH * DENSITY).toInt()
 
 /**
  * QA 数据：按 docs/05-实时数据.md 的字节布局拼一帧 0x11 应答（真机 ANT@BLE24CBUB-3547 的实测值：
@@ -270,13 +333,42 @@ private class Shot(
     val name: String,
     val dark: Boolean,
     val route: Route = Route.Dashboard,
-    /** 弹窗要在**灌数据之后**才构造（参数条目里的当前值来自 liveParams），所以用 lambda 而不是直接给值 */
+    /** 弹窗要在灌数据之后才构造（参数条目里的当前值来自 liveParams），所以用 lambda 而不是直接给值 */
     val dialog: () -> DialogKind? = { null },
     val prelude: () -> Unit = {},
     val fixture: Fixture? = null,
+    val review: Review? = null,
+    val uiScale: Float? = null,
+    val seedData: Boolean? = null,
+    val repairCheck: RealDeviceRepairKind? = null,
+    val previewKey: String? = null,
 )
 
 private enum class Fixture { SavedSnapshot, ReadOnlyBoard, ParamEditChanged }
+
+/** 审阅动作与合成数据相互独立；只能滚动或打开本地 UI，不提交设备操作。 */
+private enum class Review {
+    SettingsAppearance, SettingsAbout, DashboardCells, DashboardTrend, ConfigTail,
+    PasswordTail, PasswordEdit, DeveloperLogs, ParamTail, ChannelAdvanced,
+}
+
+private val reviewShots = listOf(false, true).flatMap { dark ->
+    val theme = if (dark) "dark" else "light"
+    listOf(
+        Shot("review-settings-appearance-$theme", dark, Route.Settings, review = Review.SettingsAppearance),
+        Shot("review-settings-about-$theme", dark, Route.Settings, review = Review.SettingsAbout),
+        Shot("review-dash-cells-$theme", dark, review = Review.DashboardCells),
+        Shot("review-dash-trend-$theme", dark, review = Review.DashboardTrend),
+        Shot("review-config-tail-$theme", dark, Route.Config, review = Review.ConfigTail),
+        Shot("review-password-tail-$theme", dark, Route.Password, review = Review.PasswordTail),
+        Shot("review-password-edit-$theme", dark, Route.Password, review = Review.PasswordEdit),
+        Shot("review-developer-logs-$theme", dark, Route.Developer,
+            prelude = { BmsLog.minLevel.value = BmsLog.Level.DEBUG }, review = Review.DeveloperLogs),
+        Shot("review-channels-advanced-$theme", dark, Route.Channels, review = Review.ChannelAdvanced),
+    ) + io.github.lswlc33.maibms.protocol.ParamTable.groups.indices.map { index ->
+        Shot("review-param-group-${index + 1}-tail-$theme", dark, Route.ParamGroup(index), review = Review.ParamTail)
+    }
+}
 
 private const val QA_SNAPSHOT_ID = 1_800_000_000_001L
 
@@ -379,6 +471,22 @@ private val fixtureShots = listOf(
         dialog = { DialogKind.ParamEdit(paramItem("单体过压保护电压")) }, fixture = Fixture.ParamEditChanged),
 )
 
+private val repairShots = REAL_DEVICE_REPAIR_SCENES.map { spec ->
+    val route = if (spec.kind in listOf(RealDeviceRepairKind.OfflineSettings, RealDeviceRepairKind.NativeAdvanced)) Route.Settings else Route.Dashboard
+    Shot(spec.name, dark = false, route = route, uiScale = spec.scale,
+        seedData = spec.kind !in listOf(RealDeviceRepairKind.OfflineSettings, RealDeviceRepairKind.NativeAdvanced, RealDeviceRepairKind.PreviewStrip),
+        repairCheck = spec.kind,
+        dialog = { when (spec.kind) {
+            RealDeviceRepairKind.NearbySheet -> DialogKind.Scan
+            RealDeviceRepairKind.ProtectAlarmSheet -> DialogKind.ProtectDetail
+            else -> null
+        } })
+}
+
+private val brandShots = UiPreview.presets.map { preset ->
+    Shot("brand-" + preset.key, dark = false, seedData = false, previewKey = preset.key)
+}
+
 /** 截图里用的参数条目：直接按 ParamTable 的定义与当前 seed 数据构造（与界面同一条路径） */
 private fun paramItem(name: String): io.github.lswlc33.maibms.data.ParamItem {
     val d = io.github.lswlc33.maibms.protocol.ParamTable.defs.first { it.name == name }
@@ -423,13 +531,16 @@ private suspend fun resetScene(transport: ShotTransport) {
 private suspend fun shoot(shot: Shot, outDir: File, transport: ShotTransport) {
     resetScene(transport)
     try {
-        if ((withData && shot.fixture == null) || shot.fixture == Fixture.ParamEditChanged) {
+        shot.uiScale?.let { io.github.lswlc33.maibms.ui.setUiScale(it) }
+        if ((shot.seedData ?: (withData && shot.fixture == null)) || shot.fixture == Fixture.ParamEditChanged) {
             seedUi(transport)
             check(MockBms.status.value.hasData) { "样例实时数据未进入 UI" }
         }
         seedGaugePrefs()
         shot.prelude()
         if (shot.fixture == Fixture.ReadOnlyBoard) installFixture(Fixture.ReadOnlyBoard)
+        if (shot.repairCheck == RealDeviceRepairKind.PreviewStrip) Bms.repository.enterPreview(UiPreview.snapshot())
+        shot.previewKey?.let { key -> Bms.repository.enterPreview(UiPreview.presets.first { it.key == key }.snapshot()) }
         renderShot(shot, outDir)
     } finally {
         if (shot.fixture == Fixture.SavedSnapshot) AppStore.deleteSnapshot(QA_SNAPSHOT_ID)
@@ -441,8 +552,8 @@ private suspend fun shoot(shot: Shot, outDir: File, transport: ShotTransport) {
 private suspend fun renderShot(shot: Shot, outDir: File) {
     var presentedRoute: Route? = null
     val scene = ImageComposeScene(
-        width = (shotW * DENSITY).toInt(),
-        height = (shotH * DENSITY).toInt(),
+        width = sceneWidthPx(),
+        height = sceneHeightPx(),
         density = Density(DENSITY),
         coroutineContext = Dispatchers.Unconfined,
     ) {
@@ -487,6 +598,228 @@ private suspend fun renderShot(shot: Shot, outDir: File) {
             else -> Unit
         }
         if (withData && shot.name == "04b-param-edit") check(saveButtonDisabled())
+        // The native panel springs into position; capture its resting geometry, not the entrance.
+        if (nodes().any { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-actions" }) {
+            settle(48)
+            val actions = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-actions" }
+            val bottom = actions.positionInWindow.y + actions.size.height
+            check(actions.size.height > 0 && actions.positionInWindow.y >= 0f && bottom <= sceneHeightPx() + 1f &&
+                actions.boundsInWindow.height >= actions.size.height - 1f) {
+                "Parameter actions clipped: top=" + actions.positionInWindow.y + " height=" + actions.size.height + " viewport=" + sceneHeightPx()
+            }
+            println("parameter-actions-visible: " + shot.name + " bottom=" + bottom + " viewport=" + sceneHeightPx())
+        }
+        // 旧场景的断言和首屏保持不变；下面只为 SHOT_REVIEW 的场景执行。
+        shot.review?.let { review ->
+            val paramsBefore = MockBms.liveParams.value
+            val passwordsBefore = MockBms.plainPasswords.value
+            fun SemanticsNode.matches(text: String) =
+                config.getOrNull(SemanticsProperties.Text)?.any { text in it.text } == true ||
+                    config.getOrNull(SemanticsProperties.ContentDescription)?.any { text in it } == true
+            fun ancestors(node: SemanticsNode) = generateSequence(node.parent) { it.parent }
+            fun scrollNode(text: String): SemanticsNode {
+                val target = nodes().firstOrNull { it.matches(text) }
+                return target?.let { ancestors(it).firstOrNull { parent ->
+                    parent.config.getOrNull(SemanticsActions.ScrollBy)?.action != null
+                } } ?: nodes().filter {
+                    it.config.getOrNull(SemanticsActions.ScrollBy)?.action != null &&
+                        it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null
+                }.maxByOrNull { it.boundsInWindow.width * it.boundsInWindow.height }
+                ?: error("审阅页无语义滚动容器：$text")
+            }
+            fun viewport(node: SemanticsNode): Rect {
+                // 避开固定小标题；外层 App 已为悬浮导航让出空间，再与每层滚动裁剪区相交。
+                var visible = Rect(0f, 56f * DENSITY, shotW * DENSITY, shotH * DENSITY - 8f * DENSITY)
+                ancestors(node).filter {
+                    it.config.getOrNull(SemanticsActions.ScrollBy)?.action != null
+                }.forEach { visible = visible.intersect(it.boundsInWindow) }
+                return visible
+            }
+            fun fullyVisible(node: SemanticsNode): Boolean {
+                val visible = node.boundsInWindow.intersect(viewport(node))
+                // boundsInWindow 是裁剪后边界，size 是完整布局大小；禁止仅露出半行或屏外语义假通过。
+                return node.size.width > 0 && node.size.height > 0 &&
+                    visible.width >= node.size.width - 1f && visible.height >= node.size.height - 1f
+            }
+            fun requireVisible(vararg texts: String) {
+                texts.forEach { text ->
+                    val visible = nodes().filter { it.matches(text) }.firstOrNull { fullyVisible(it) }
+                    check(visible != null) { "审阅内容未完整进入视口：$text" }
+                    println("review-visible: ${shot.name} | $text | ${visible.boundsInWindow}")
+                }
+            }
+            fun scrollBy(text: String, pixels: Float) {
+                val scroll = scrollNode(text).config.getOrNull(SemanticsActions.ScrollBy)?.action
+                    ?: error("缺少 ScrollBy：$text")
+                check(scroll(0f, pixels)) { "语义滚动被拒绝：$text" }
+                settle(8)
+            }
+            fun reveal(text: String) {
+                repeat(80) {
+                    val targets = nodes().filter { it.matches(text) }.toList()
+                    if (targets.any { fullyVisible(it) }) return
+                    val scroll = scrollNode(text)
+                    val area = scroll.boundsInWindow
+                    val target = targets.firstOrNull()
+                    val y = target?.positionInWindow?.y
+                    val direction = if (y != null && y < maxOf(area.top, 56f * DENSITY)) -1f else 1f
+                    scrollBy(text, direction * maxOf(48f * DENSITY, area.height * .45f))
+                }
+                error("80 次滚动后仍不可见：$text")
+            }
+            fun toEnd(text: String) {
+                repeat(80) {
+                    val scroll = scrollNode(text)
+                    val axis = scroll.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+                        ?: error("缺少垂直滚动范围：$text")
+                    if (axis.maxValue() - axis.value() <= 1f) {
+                        requireVisible(text)
+                        println("review-scroll-end: ${shot.name} | ${axis.value()}/${axis.maxValue()}")
+                        return
+                    }
+                    val before = axis.value()
+                    scrollBy(text, maxOf(48f * DENSITY, scroll.boundsInWindow.height * .7f))
+                    val after = scrollNode(text).config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)!!
+                    check(after.value() > before || after.maxValue() - after.value() <= 1f) {
+                        "滚动未前进且未到尾部：$text"
+                    }
+                }
+                error("80 次滚动后仍未到底：$text")
+            }
+            fun clickLocal(text: String) {
+                // 白名单防止文案误匹配到保存、校验、通道切换或危险执行。
+                check(text in setOf("第三组密码", "查看详情")) { "非审阅白名单点击：$text" }
+                reveal(text)
+                val label = nodes().first { it.matches(text) && fullyVisible(it) }
+                val button = (sequenceOf(label) + ancestors(label)).firstOrNull {
+                    it.config.getOrNull(SemanticsActions.OnClick)?.action != null
+                } ?: error("找不到可点击语义祖先：$text")
+                check(SemanticsProperties.Disabled !in button.config) { "审阅入口被禁用：$text" }
+                check(button.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true) {
+                    "审阅入口未打开：$text"
+                }
+                settle()
+            }
+            when (review) {
+                Review.SettingsAppearance -> {
+                    scrollBy("界面大小", 96f * DENSITY)
+                    reveal("UI 预览")
+                    requireVisible("界面大小", "UI 预览")
+                }
+                Review.SettingsAbout -> {
+                    toEnd("检查更新")
+                    requireVisible("关于应用", "当前版本", "更新渠道", "检查更新")
+                }
+                Review.DashboardCells -> {
+                    reveal("最高/最低以颜色区分")
+                    requireVisible("单体电压 × 20", "第 20 节", "最高/最低以颜色区分")
+                }
+                Review.DashboardTrend -> {
+                    toEnd("趋势 · 近 1 分钟")
+                    requireVisible("趋势 · 近 1 分钟", "━ 电流  ┄ 电压")
+                }
+                Review.ConfigTail -> {
+                    val lastGroup = io.github.lswlc33.maibms.protocol.ParamTable.groups.last().first
+                    toEnd(lastGroup)
+                    requireVisible("其他与厂家参数", lastGroup)
+                }
+                Review.PasswordTail -> {
+                    toEnd("密码为明文存储")
+                    requireVisible("连接后自动校验", "高级信息", "密码为明文存储")
+                }
+                Review.PasswordEdit -> {
+                    check(MockBms.savedAddress == SHOT_ADDRESS) { "密码审阅未绑定 QA 设备" }
+                    clickLocal("第三组密码")
+                    requireVisible("保存时向当前设备校验，通过后记住密码。", "输入设备提供的密码", "取消")
+                    check(nodes().any { it.config.getOrNull(SemanticsActions.SetText)?.action != null && fullyVisible(it) }) {
+                        "密码编辑输入框未进入视口"
+                    }
+                    // 只打开并查看，绝不填写、保存、清除或发起密码校验。
+                }
+                Review.DeveloperLogs -> {
+                    toEnd("权限回落，已静默重升到 2 级")
+                    requireVisible("参数写入失败：权限不足", "权限回落，已静默重升到 2 级")
+                }
+                Review.ParamTail -> {
+                    val index = (shot.route as Route.ParamGroup).index
+                    val range = io.github.lswlc33.maibms.protocol.ParamTable.groups[index].second
+                    val last = io.github.lswlc33.maibms.protocol.ParamTable.defs.last { it.addr in range }
+                    toEnd(last.name)
+                    requireVisible(last.name)
+                }
+                Review.ChannelAdvanced -> {
+                    clickLocal("查看详情")
+                    val lastId = "通道 ID：${BleChannel.BackupB.id}"
+                    toEnd(lastId)
+                    requireVisible(lastId, "服务 UUID：${BleChannel.BackupB.serviceUuid}", "通知 UUID：")
+                }
+            }
+            check(MockBms.liveParams.value == paramsBefore) { "审阅动作改变了设备参数" }
+            check(MockBms.plainPasswords.value == passwordsBefore) { "审阅动作改变了密码库" }
+        }
+        shot.repairCheck?.let { kind ->
+            fun tagged(tag: String) = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                ?: error("Missing repair tag: " + tag)
+            fun matches(node: SemanticsNode, text: String) = node.config.getOrNull(SemanticsProperties.Text)?.any { text in it.text } == true
+            fun ancestors(node: SemanticsNode) = generateSequence(node.parent) { it.parent }
+            fun reveal(text: String): SemanticsNode {
+                repeat(70) {
+                    val target = nodes().firstOrNull { matches(it, text) }
+                    val scroll = target?.let { ancestors(it).firstOrNull { n -> n.config.getOrNull(SemanticsActions.ScrollBy)?.action != null } }
+                        ?: nodes().filter { it.config.getOrNull(SemanticsActions.ScrollBy)?.action != null }.maxByOrNull { it.boundsInWindow.width * it.boundsInWindow.height }
+                        ?: error("No repair scroll container: " + text)
+                    if (target != null && target.boundsInWindow.height >= target.size.height - 1f && target.boundsInWindow.top >= 48f * DENSITY && target.boundsInWindow.bottom <= sceneHeightPx() - 64f * DENSITY) return target
+                    val dir = if (target != null && target.positionInWindow.y < scroll.boundsInWindow.top) -1f else 1f
+                    check(scroll.config.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, dir * scroll.boundsInWindow.height * .4f) == true)
+                    settle(8)
+                }
+                error("Repair content not visible: " + text)
+            }
+            when (kind) {
+                RealDeviceRepairKind.Dashboard -> {
+                    val permission = tagged("battery-permission")
+                    val soc = tagged("battery-soc")
+                    check(permission.positionInWindow.y < soc.positionInWindow.y) { "Permission must remain above SOC" }
+                    val permissionRight = permission.positionInWindow.x + permission.size.width
+                    val socRight = soc.positionInWindow.x + soc.size.width
+                    check(abs(permissionRight - socRight) <= 2f * DENSITY) { "SOC and permission right anchors diverged" }
+                    val battery = tagged("battery-card")
+                    val inset = 16f * DENSITY * (shot.uiScale ?: 1f)
+                    check(abs(socRight - (battery.positionInWindow.x + battery.size.width - inset)) <= 2f * DENSITY) { "Battery end slots left the right edge" }
+                    check(abs(permission.positionInWindow.y - battery.positionInWindow.y - inset) <= 2f * DENSITY) { "Permission left the upper corner" }
+                    check(abs(soc.positionInWindow.y + soc.size.height - (battery.positionInWindow.y + battery.size.height - inset)) <= 2f * DENSITY) { "SOC left the lower corner" }
+                    listOf("充电 MOS", "电池状态", "放电 MOS", "剩余容量", "均衡状态", "总容量").forEach { label ->
+                        val name = tagged("status-label-" + label)
+                        val value = tagged("status-value-" + label)
+                        check(abs(name.positionInWindow.y + name.size.height / 2f - value.positionInWindow.y - value.size.height / 2f) <= 2f * DENSITY) { "Status value wrapped below label: " + label }
+                        check(name.positionInWindow.x + name.size.width <= value.positionInWindow.x + 1f) { "Status label overlaps value: " + label }
+                    }
+                    val temps = (0..5).map { tagged("temp-cell-" + it) }
+                    val xs = coordinateClusters(temps.map { it.positionInWindow.x }, 6f * DENSITY)
+                    val ys = coordinateClusters(temps.map { it.positionInWindow.y }, 6f * DENSITY)
+                    check(xs.size == 3 && ys.size == 2) { "Six temperatures must use a 3 by 2 grid" }
+                    val protect = tagged("protect-card")
+                    val alarm = tagged("alarm-card")
+                    check(protect.size.height > 0 && abs(protect.size.height - alarm.size.height) <= 1) { "Protection/alarm cards differ in height" }
+                    println("repair-layout: " + shot.name + " anchors, temperatures 3x2, equal card heights passed")
+                }
+                RealDeviceRepairKind.NearbySheet -> { check(hasText("附近的设备")); check(tagged("app-bottom-sheet").size.height > 0) }
+                RealDeviceRepairKind.ProtectAlarmSheet -> { check(hasText("告警与保护详情") || hasText("保护与运行状态")); check(tagged("app-bottom-sheet").size.height > 0) }
+                RealDeviceRepairKind.OfflineSettings -> reveal("未连接设备 · 连接后自动读取身份区")
+                RealDeviceRepairKind.NativeAdvanced -> {
+                    val label = reveal("高级信息")
+                    val button = (sequenceOf(label) + ancestors(label)).first { it.config.getOrNull(SemanticsActions.OnClick)?.action != null }
+                    check(button.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true)
+                    settle()
+                    check(hasText("设备协议地址") || hasText("暂无高级信息")) { "Native expander did not reveal details" }
+                    reveal(if (hasText("设备协议地址")) "设备协议地址" else "暂无高级信息")
+                }
+                RealDeviceRepairKind.PreviewStrip -> {
+                    val strip = tagged("preview-status-strip")
+                    check(strip.size.height > 0 && strip.size.height < 72f * DENSITY * (shot.uiScale ?: 1f)) { "Preview strip must remain compact" }
+                }
+            }
+        }
         check(presentedRoute == shot.route) { "Expected ${shot.route}, presented $presentedRoute" }
         val file = File(outDir, "${shot.name}$shotSuffix.png")
         scene.render(t).use { img ->
@@ -494,7 +827,7 @@ private suspend fun renderShot(shot: Shot, outDir: File) {
             data.use { file.writeBytes(it.bytes) }
         }
         val decoded = ImageIO.read(file) ?: error("PNG decode failed: $file")
-        check(decoded.width == (shotW * DENSITY).toInt() && decoded.height == (shotH * DENSITY).toInt()) {
+        check(decoded.width == sceneWidthPx() && decoded.height == sceneHeightPx()) {
             "PNG dimensions do not match the requested viewport: $file"
         }
         println("shot: ${shot.name}$shotSuffix.png")
@@ -506,25 +839,43 @@ private suspend fun renderShot(shot: Shot, outDir: File) {
 }
 
 fun main(args: Array<String>) {
+    shotDensity = System.getenv("SHOT_DENSITY")?.toFloatOrNull() ?: 2f
+    require(shotDensity.isFinite() && shotDensity > 0f) { "SHOT_DENSITY must be finite and positive" }
     val sizeSpec = System.getenv("SHOT_SIZE")
     if (sizeSpec != null) {
         // 两种口径：纯数字 = 窄屏档（宽 size、高按 640/360 比例）；"WxH" = 任意画布（横屏表盘 914x411 用这个）
         val wxh = sizeSpec.split('x', 'X').mapNotNull { it.trim().toIntOrNull() }
         if (wxh.size == 2) {
-            shotW = wxh[0]; shotH = wxh[1]
+            shotW = wxh[0].toFloat(); shotH = wxh[1].toFloat()
             shotSuffix = "-${wxh[0]}x${wxh[1]}"
         } else {
             val size = sizeSpec.toIntOrNull()
             if (size != null) {
-                shotW = size
-                shotH = (size * 640 / 360)
+                shotW = size.toFloat()
+                shotH = (size * 640 / 360).toFloat()
                 shotSuffix = "-${size}"
             }
         }
     }
+    System.getenv("SHOT_PIXELS")?.let { spec ->
+        val sizes = parseShotPixelSizes(spec)
+        require(sizes.size == 1) { "Use one exact WxH per SHOT_PIXELS run" }
+        shotPixelSize = sizes.single()
+        shotW = shotPixelSize!!.widthPx / DENSITY
+        shotH = shotPixelSize!!.heightPx / DENSITY
+        shotSuffix += "-px" + shotPixelSize!!.widthPx + "x" + shotPixelSize!!.heightPx + "-d" + (DENSITY * 160f).roundToInt()
+    }
     val fixturesOnly = System.getenv("SHOT_FIXTURES") == "1"
+    val reviewOnly = System.getenv("SHOT_REVIEW") == "1"
+    val repairOnly = System.getenv("SHOT_REPAIR") == "1"
+    val brandsOnly = System.getenv("SHOT_BRANDS") == "1"
+    require(listOf(fixturesOnly, reviewOnly, repairOnly, brandsOnly).count { it } <= 1) { "Select one screenshot suite per run" }
+    require(!reviewOnly || withData) { "SHOT_REVIEW requires seeded QA data (do not set SHOT_SEED=0)" }
     val baseDir = File(args.firstOrNull() ?: "build/shots", when {
+        reviewOnly -> "review"
         fixturesOnly -> "synthetic-fixtures"
+        repairOnly -> "repair"
+        brandsOnly -> "brands"
         withData -> "seeded"
         else -> "offline"
     })
@@ -546,7 +897,13 @@ fun main(args: Array<String>) {
         }
     }
     val only = args.drop(1) + System.getenv("SHOT_SCENES").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
-    val suite = if (fixturesOnly) fixtureShots else shots
+    val suite = when {
+        reviewOnly -> reviewShots
+        fixturesOnly -> fixtureShots
+        repairOnly -> repairShots
+        brandsOnly -> brandShots
+        else -> shots
+    }
     val unknown = only.toSet() - suite.map { it.name }.toSet()
     require(unknown.isEmpty()) { "Unknown screenshot scenarios: $unknown" }
     val selected = suite.filter { only.isEmpty() || it.name in only }

@@ -13,35 +13,42 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
@@ -50,6 +57,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +78,15 @@ import io.github.lswlc33.maibms.data.fmtRemainingMin
 import io.github.lswlc33.maibms.protocol.WriteAccess
 import io.github.lswlc33.maibms.ui.BmsColors
 import io.github.suqi8.coui.kmp.basic.Card as CouiCard
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.BasicComponentColors
+import io.github.suqi8.coui.kmp.basic.RadioButton as CouiRadioButton
+import io.github.suqi8.coui.kmp.basic.RollingNumber as CouiRollingNumber
+import io.github.suqi8.coui.kmp.basic.Switch as CouiSwitch
+import io.github.suqi8.coui.kmp.basic.Button as CouiButton
+import io.github.suqi8.coui.kmp.basic.TopTips
+import io.github.suqi8.coui.kmp.basic.TopTipsDefaults
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -85,41 +102,23 @@ fun isDarkScheme(): Boolean = COUITheme.colorScheme.isDark
 /** 语义色对（底, 字）：浅色=淡底深字，深色=半透明底亮字 */
 @Composable
 fun okPair(): Pair<Color, Color> =
-    if (isDarkScheme()) BmsColors.OkGreen.copy(alpha = .26f) to Color(0xFF8FE39A)
-    else BmsColors.OkBg to BmsColors.OkGreen
+    COUITheme.colorScheme.container12 to COUITheme.colorScheme.green
 
 @Composable
 fun warnPair(): Pair<Color, Color> =
-    if (isDarkScheme()) Color(0xFFD08A28).copy(alpha = .26f) to Color(0xFFFFC46B)
-    else BmsColors.WarnBg to BmsColors.WarnAmber
+    COUITheme.colorScheme.container12 to COUITheme.colorScheme.orange
 
 @Composable
 fun dangerPair(): Pair<Color, Color> =
-    if (isDarkScheme()) BmsColors.BadRed.copy(alpha = .26f) to Color(0xFFFF8A85)
-    else BmsColors.BadBg to BmsColors.BadRed
+    COUITheme.colorScheme.container12 to COUITheme.colorScheme.error
 
 @Composable
 fun StatusDot(color: Color, size: Dp = 7.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(color))
 }
 
-/** 卡片内边距：左右与上下统一用同一个值（12dp），四边一致 */
-val CardPadding: Dp = 12.dp
-
-/**
- * 设置/列表单行的统一高度（38dp，与设计蓝图 `.it{min-height:38px}` 一致）。
- *
- * 此前行高按「能不能点」分成两档——可点击行 48dp（点击区下限）、纯展示行 30dp（文字自然高），
- * 于是同一张卡里「跟随系统」这种能点的行比「数据源」这种只读行整整高出一截，
- * 一页滑下去就是一行高一行低。现在**所有行同一高度**：可点击与否、带不带开关、带不带单选点
- * 都用这个值，行距才成节奏。48dp 是 Material 的默认点击区下限，在这一页偏松，
- * 收回到蓝图的 38dp 后整页密度与只读区的观感一致（只比原先 30dp 松 8dp）。
- *
- * 2026-11-04 用户实测仍嫌行距大，整体收紧到 34dp：行内上下留白同步 5→3dp，
- * 图标行（28dp 图标盒 + 2×3dp）正好也是 34dp——图标盒 28dp + 2×verticalPadding
- * 不许超过本值，否则图标行与文字行再次分叉（d22ba06 修掉的问题）。
- */
-val SettingRowMinHeight: Dp = 34.dp
+/** 图形卡片四边统一留白；设置行由 COUI CardListGroup 管理自己的内距。 */
+val CardPadding: Dp = 16.dp
 
 @Composable
 fun SectionCard(
@@ -142,12 +141,25 @@ fun SectionCard(
 
 @Composable
 fun SectionHeader(title: String, tail: String? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
-        CouiText(title, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.primary)
-        if (tail != null) {
-            Spacer(Modifier.weight(1f))
-            CouiText(tail, fontSize = 9.5.sp, color = COUITheme.colorScheme.labelSecondary, fontFamily = FontFamily.Monospace)
-        }
+    PreferenceCategory(
+        title = title,
+        endWidget = if (tail != null) {
+            { CouiText(tail, color = COUITheme.colorScheme.labelSecondary) }
+        } else null,
+    )
+}
+
+/** 图形卡片内标题：保持图表/指标的布局，不套设置分组的外边距。 */
+@Composable
+fun DashboardCardHeader(title: String, tail: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CouiText(title, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+            color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f))
+        if (tail != null) CouiText(tail, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary)
     }
 }
 
@@ -158,99 +170,67 @@ fun SettingRow(
     title: String,
     inlineValue: String? = null,
     danger: Boolean = false,
-    /** 行内上下留白：条目少的页面调大一点把内容摊开 */
-    verticalPadding: Dp = 3.dp,
     trailing: @Composable (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            // 行高与「能否点击」无关：整页所有行同高（见 SettingRowMinHeight），
-            // 否则可点击行 48dp、只读行 30dp，一行高一行低
-            .heightIn(min = maxOf(SettingRowMinHeight, verticalPadding * 2 + 20.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = verticalPadding)
-    ) {
-        if (icon != null) {
-            Box(
-                Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(COUITheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center
-            ) { CouiText(icon, fontSize = 13.5.sp) }
-            Spacer(Modifier.width(10.dp))
-        }
-        CouiText(
-            title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+    BasicComponent(
+        title = title,
+        titleColor = BasicComponentColors(
             color = if (danger) COUITheme.colorScheme.error else COUITheme.colorScheme.labelPrimary,
-            modifier = Modifier.weight(1f)
-        )
-        if (inlineValue != null) {
-            Spacer(Modifier.width(8.dp))
-            CouiText(inlineValue, fontSize = 10.5.sp, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-        }
-        // 行尾控件与文字之间留气口，否则「未设置○」会贴在一起
-        if (trailing != null && inlineValue != null) Spacer(Modifier.width(10.dp))
-        trailing?.invoke()
-    }
+            disabledColor = COUITheme.colorScheme.labelTertiary,
+        ),
+        startAction = icon?.let { value -> { CouiText(value) } },
+        endActions = {
+            if (inlineValue != null) CouiText(inlineValue, color = COUITheme.colorScheme.labelSecondary)
+            if (inlineValue != null && trailing != null) Spacer(Modifier.width(8.dp))
+            trailing?.invoke()
+        },
+        onClick = onClick,
+    )
 }
 
-/**
- * 紧凑开关：M3 `Switch` 控件自身高 32dp，套进列表行后比纯文字行高出一整圈
- * （「开关控制」比「校准与维护」明显高一截就是它撑的）。
- * 自绘 34x20dp 轨道、16dp 滑块；外圈 48x48dp 热区，自带开关角色/状态和禁用语义。
- */
-@Composable
-fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit) =
-    AppSwitch(checked = checked, enabled = true, label = null, onChange = onChange)
-
-@Composable
-fun AppSwitch(checked: Boolean, enabled: Boolean = true, label: String? = null, onChange: (Boolean) -> Unit) {
-    Box(
-        Modifier.size(48.dp)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .semantics {
-                label?.let { contentDescription = it }
-                stateDescription = if (checked) "开启" else "关闭"
-            },
-        contentAlignment = Alignment.Center,
-    ) { SwitchTrack(checked, enabled) }
-}
-
-/** 只有父行有开关语义/动作，避免读屏重复播报两个开关。 */
+/** 整行只有一份开关语义；未知保持 Indeterminate 并显示减号，不伪装成关闭。 */
 @Composable
 fun SwitchSettingRow(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
     SwitchSettingRow(title, checked, enabled, unknown = false, onChange = onChange)
 
-/** 未收到数据不是 OFF：旁文字与读屏状态均为未知，且不能切换。 */
 @Composable
 fun SwitchSettingRow(
     title: String, checked: Boolean, enabled: Boolean = true,
     unknown: Boolean, onChange: (Boolean) -> Unit,
 ) {
     val actionable = enabled && !unknown
-    Row(
-        // 与 SettingRow 同高：开关行的行高不能再被右侧 48dp 热区顶出去，
-        // 否则「后台监控」（开关行）比「监控状态」（文字行）高一截
-        Modifier.fillMaxWidth().heightIn(min = SettingRowMinHeight)
-            .triStateToggleable(state = switchState(checked, unknown), enabled = actionable, role = Role.Switch,
-                onClick = { onChange(!checked) })
+    BasicComponent(
+        title = title,
+        modifier = Modifier
+            .triStateToggleable(
+                state = switchState(checked, unknown), enabled = actionable, role = Role.Switch,
+                onClick = { onChange(!checked) },
+            )
             .semantics(mergeDescendants = true) { stateDescription = switchStateText(checked, unknown) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CouiText(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        titleColor = BasicComponentColors(
             color = if (actionable) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.weight(1f))
-        // 旁文字由父层统一播报，不制造第二份状态语义。
-        if (unknown) CouiText("未知", fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.clearAndSetSemantics {})
-        // 只在行内占位、不撑高行（整行本身就是开关热区，见上面的 triStateToggleable）：
-        // 盒子限高到行高，宽度保留 48dp 触控宽度
-        Box(Modifier.width(48.dp).heightIn(max = SettingRowMinHeight).clearAndSetSemantics {},
-            contentAlignment = Alignment.Center) {
-            SwitchTrack(checked && !unknown, actionable)
-        }
-    }
+            disabledColor = COUITheme.colorScheme.labelTertiary,
+        ),
+        endActions = {
+            Row(
+                Modifier.clearAndSetSemantics {},
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (unknown) {
+                    CouiText("未知", color = COUITheme.colorScheme.labelSecondary)
+                    Box(
+                        Modifier.width(52.dp).height(32.dp).clip(CircleShape)
+                            .background(COUITheme.colorScheme.container4),
+                        contentAlignment = Alignment.Center,
+                    ) { CouiText("−", color = COUITheme.colorScheme.labelSecondary) }
+                } else {
+                    CouiSwitch(checked = checked, onCheckedChange = null, enabled = actionable)
+                }
+            }
+        },
+    )
 }
 
 internal fun switchState(checked: Boolean, unknown: Boolean): ToggleableState = when {
@@ -266,23 +246,6 @@ internal fun switchStateText(checked: Boolean, unknown: Boolean): String = when 
 }
 
 @Composable
-private fun SwitchTrack(checked: Boolean, enabled: Boolean) {
-    val onColor = COUITheme.colorScheme.primary
-    val offColor = COUITheme.colorScheme.container4
-    val thumbOn = COUITheme.colorScheme.onPrimary
-    val thumbOff = COUITheme.colorScheme.labelSecondary
-    val t by animateFloatAsState(targetValue = if (checked) 1f else 0f, label = "appSwitch")
-    Box(
-        Modifier.width(34.dp).height(20.dp).clip(RoundedCornerShape(99.dp))
-            .graphicsLayer { alpha = if (enabled) 1f else .5f }
-            .background(androidx.compose.ui.graphics.lerp(offColor, onColor, t))
-    ) {
-        Box(Modifier.offset(x = 2.dp + 14.dp * t, y = 2.dp).size(16.dp).clip(CircleShape)
-            .background(androidx.compose.ui.graphics.lerp(thumbOff, thumbOn, t)))
-    }
-}
-
-@Composable
 fun Chevron() {
     CouiText("›", fontSize = 14.sp, color = COUITheme.colorScheme.labelSecondary)
 }
@@ -295,19 +258,17 @@ fun Chevron() {
 @Composable
 fun PermissionBadge(level: Int, onClick: () -> Unit = {}) {
     val (bg, fg) = when {
-        level >= 3 -> if (isDarkScheme()) BmsColors.Primary.copy(alpha = .28f) to Color(0xFF8FE39A)
-                      else BmsColors.PrimaryContainer to BmsColors.OnPrimaryContainer
+        level >= 3 -> COUITheme.colorScheme.container12 to COUITheme.colorScheme.green
         level > 0 -> warnPair()
         else -> COUITheme.colorScheme.container4 to COUITheme.colorScheme.labelSecondary
     }
-    Box(
-        Modifier.sizeIn(minWidth = 26.dp, minHeight = 26.dp).clip(RoundedCornerShape(9.dp))
-            .background(bg)
-            .clickable { onClick() }.padding(horizontal = 4.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
+    CouiButton(
+        minWidth = 0.dp,
+        minHeight = 40.dp,
+        insideMargin = PaddingValues(horizontal = 8.dp),
+        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(color = Color.Transparent),
+        onClick = onClick,
     ) {
-        // 裸数字没人看得懂是“权限等级”，补上单位和零级说明；零级不写「0 级」而是「未校验」，
-        // 因为 0 级意味着还没向设备要过等级，和“校验过但只有 0 级”不是一回事。
         CouiText(if (level <= 0) "未校验" else level.toString() + " 级", fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold, color = fg, fontFamily = FontFamily.Monospace)
     }
@@ -320,15 +281,16 @@ fun PermissionBadge(level: Int, onClick: () -> Unit = {}) {
 @Composable
 fun WriteAccessChip(access: WriteAccess, onClick: () -> Unit = {}) {
     val (bg, fg) = when (access) {
-        WriteAccess.EDIT -> if (isDarkScheme()) BmsColors.Primary.copy(alpha = .22f) to Color(0xFF8FE39A)
-                            else BmsColors.PrimaryContainer to BmsColors.OnPrimaryContainer
+        WriteAccess.EDIT -> COUITheme.colorScheme.container12 to COUITheme.colorScheme.green
         WriteAccess.READ_ONLY -> warnPair()
         WriteAccess.DENIED -> COUITheme.colorScheme.container4 to COUITheme.colorScheme.labelSecondary
     }
-    Box(
-        Modifier.heightIn(min = 20.dp).clip(RoundedCornerShape(7.dp)).background(bg)
-            .clickable { onClick() }.padding(horizontal = 7.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center,
+    CouiButton(
+        minWidth = 0.dp,
+        minHeight = 40.dp,
+        insideMargin = PaddingValues(horizontal = 8.dp),
+        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(color = Color.Transparent),
+        onClick = onClick,
     ) {
         CouiText(access.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
     }
@@ -346,12 +308,7 @@ fun WriteAccessTrailing(level: Int, access: WriteAccess, onClick: () -> Unit = {
 
 @Composable
 fun RadioDot(selected: Boolean) {
-    Box(
-        Modifier.size(18.dp).clip(CircleShape)
-            .border(2.dp, if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary, CircleShape)
-    ) {
-        if (selected) Box(Modifier.padding(3.dp).fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary))
-    }
+    CouiRadioButton(selected = selected, onClick = null)
 }
 
 @Composable
@@ -369,28 +326,20 @@ fun InfoBanner(text: String, kind: String = "info", action: String? = null, onAc
     val (bg, fg) = when (kind) {
         "err" -> dangerPair()
         "warn" -> warnPair()
-        else -> if (isDarkScheme()) BmsColors.ChartBlue.copy(alpha = .24f) to Color(0xFF8FB8FF)
-                else Color(0xFFDCE9FB) to Color(0xFF1B62C4)
+        else -> COUITheme.colorScheme.container12 to COUITheme.colorScheme.blue
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        // 横幅与设置行同高：此前行尾动作文字带 48dp 最小高度，有「去下载/了解」按钮的横幅
-        // 会比纯文字横幅高出一整圈。现在横幅统一 38dp 起，动作按钮跟着横幅高度走
-        modifier = Modifier.fillMaxWidth().heightIn(min = SettingRowMinHeight)
-            .clip(RoundedCornerShape(14.dp)).background(bg).padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        CouiText(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = fg, modifier = Modifier.weight(1f))
-        if (action != null) {
-            CouiText(action, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = fg,
-                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                modifier = Modifier.padding(start = 8.dp).heightIn(min = 28.dp)
-                    .wrapContentHeight(Alignment.CenterVertically).clickable {
-                        if (onAction != null) onAction() else dismissed = true
-                        // 「了解/知道了」类动作（无自定义回调）且调用方给了 rememberKey：落盘，不再弹
-                        if (onAction == null && dismissedKey != null) AppStore.put(dismissedKey, "1")
-                    })
-        }
-    }
+    TopTips(
+        text = text,
+        modifier = Modifier.fillMaxWidth(),
+        actionText = action,
+        onAction = if (action != null) {
+            {
+                if (onAction != null) onAction() else dismissed = true
+                if (onAction == null && dismissedKey != null) AppStore.put(dismissedKey, "1")
+            }
+        } else null,
+        colors = TopTipsDefaults.topTipsColors(containerColor = bg, contentColor = fg),
+    )
 }
 
 /** 以字体缩放后的内容宽度确定列数，保留正常档紧凑布局。 */
@@ -479,7 +428,6 @@ private fun <T> AdaptiveCardGrid(
 
 /* ---------- 卡1：电池大卡（背景即电量） ---------- */
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BatteryCard(
     status: BmsStatus,
@@ -529,7 +477,7 @@ fun BatteryCard(
     }
     val everConnected = status.deviceName != "--" || status.connected || status.hasData
     Box(
-        modifier
+        modifier.testTag("battery-card")
             .fillMaxWidth()
             .clip(CardShape)          // 无描边扁平卡，圆角 20dp
             .background(track)
@@ -544,104 +492,116 @@ fun BatteryCard(
                     .background(fill.copy(alpha = fillAlpha))
             )
         }
-        // 右缘电池极头已去掉：在扁平进度卡上就是一根莫名其妙的竖条
-        // 左侧：电压大标题（小 desc 紧跟其后）→ 设备名 → 循环 · 运行时间（无底衬，常规前景）
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(CardPadding)) {
-        val compact = dashboardCardColumns(maxWidth.value, LocalDensity.current.fontScale) == 1
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            maxItemsInEachRow = if (compact) 1 else 2,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(if (compact) Modifier.fillMaxWidth() else Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.Bottom) {
+        // 三槽固定锚点：左数据、右上入口、右下连接态与 SOC。
+        // 只有数字字号按实际字宽收敛，各档界面大小都不改变相对位置。
+        Layout(
+            modifier = Modifier.fillMaxWidth().padding(CardPadding),
+            content = {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        FittedCardText(
+                            text = if (status.hasReading("voltage")) "%.${caps.voltageDecimals}f".fmt(status.totalVoltage) else "--",
+                            style = COUITheme.textStyles.bodyXL.copy(
+                                fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
+                            ),
+                            preferredFontSize = 30, minFontSize = 18,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        CouiText(
+                            " V", fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            color = COUITheme.colorScheme.labelPrimary,
+                            modifier = Modifier.padding(start = 3.dp, bottom = 5.dp),
+                        )
+                    }
                     CouiText(
-                        // 小数位跟家族能力位走（陆行官方只显示 1 位，末位测量噪声不再抖）
-                        if (status.hasReading("voltage")) "%.${caps.voltageDecimals}f".fmt(status.totalVoltage) else "--",
-                        fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
-                        color = COUITheme.colorScheme.labelPrimary, maxLines = 1, softWrap = false,
+                        devName, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = COUITheme.colorScheme.labelPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    CouiText(
-                        " V",
-                        fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .72f),
-                        modifier = Modifier.padding(start = 3.dp, bottom = 5.dp),
+                    val cycleLine = buildList {
+                        if (caps.cycleCapacity && status.hasReading("cycleCapacity")) add("${status.totalCycleAh}Ah 循环")
+                        if (caps.cycleCount && status.hasReading("cycles")) add("循环 ${status.cycles} 次")
+                        if (caps.runtime && status.hasReading("runtime")) add(status.runtime)
+                    }.joinToString(" · ")
+                    if (cycleLine.isNotEmpty()) CouiText(
+                        cycleLine, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        color = COUITheme.colorScheme.labelPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                CouiText(
-                    devName,
-                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    color = COUITheme.colorScheme.labelPrimary,
-                    maxLines = 1,
-                )
-                // 保护板：累计循环容量 + 运行时间（实时帧扩展段）。
-                // 电量计没有"运行时间"这个字段（协议里没有）——只显示循环次数，不留 "--" 占位。
-                val cycleLine = buildList {
-                    if (caps.cycleCapacity && status.hasReading("cycleCapacity")) add("${status.totalCycleAh}Ah 循环")
-                    if (caps.cycleCount && status.hasReading("cycles")) add("循环 ${status.cycles} 次")
-                    if (caps.runtime && status.hasReading("runtime")) add(status.runtime)
-                }.joinToString(" · ")
-                if (cycleLine.isNotEmpty()) CouiText(
-                    cycleLine,
-                    fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .72f),
-                    maxLines = 1,
-                )
-            }
-            Column(
-                Modifier.then(if (compact) Modifier.fillMaxWidth() else Modifier),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.End
-            ) {
-                if (showPerm && caps.permission) Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(COUITheme.colorScheme.cardBackground)
-                        .clickable { onPermClick() }
-                        .padding(horizontal = 9.dp, vertical = 2.dp)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.End,
                 ) {
-                    CouiText("权限 " + status.permissionLevel.toString() + " 级", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.primary)
-                    CouiText("▾", fontSize = 7.sp, color = COUITheme.colorScheme.primary, modifier = Modifier.padding(start = 2.dp))
-                }
-                // 中继信息卡已收起时的小标：告诉用户"还有一块信息在这儿"，点整张卡（或点它）重新展开。
-                // 与权限小标同款外形（白底 + 主色字）——右上角这个位置本来就表示"点得动的小入口"
-                collapsedRelayHint?.let { hint ->
-                    Box(
-                        Modifier
+                    if (showPerm && caps.permission) Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("battery-permission")
                             .clip(RoundedCornerShape(99.dp))
                             .background(COUITheme.colorScheme.cardBackground)
-                            .padding(horizontal = 9.dp, vertical = 2.dp)
+                            .clickable { onPermClick() }
+                            .padding(horizontal = 9.dp, vertical = 2.dp),
                     ) {
                         CouiText(
-                            hint + " ▾",
+                            "权限 " + status.permissionLevel.toString() + " 级",
                             fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                            color = COUITheme.colorScheme.primary,
+                            color = COUITheme.colorScheme.primary, maxLines = 1, softWrap = false,
                         )
+                        CouiText("▾", fontSize = 7.sp, color = COUITheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 2.dp))
+                    }
+                    collapsedRelayHint?.let { hint ->
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp))
+                                .background(COUITheme.colorScheme.cardBackground)
+                                .padding(horizontal = 9.dp, vertical = 2.dp),
+                        ) {
+                            CouiText(
+                                hint + " ▾", fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                color = COUITheme.colorScheme.primary, maxLines = 1, softWrap = false,
+                            )
+                        }
                     }
                 }
                 Box(
-                    Modifier
+                    Modifier.testTag("battery-soc")
                         .clip(RoundedCornerShape(99.dp))
                         .background(COUITheme.colorScheme.cardBackground)
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                 ) {
-                    // 右下小块：连接态 + 电量；从未收到数据时显示「未连接 · --」而非误导性的「重连中 · 0%」
                     val conn = connLabel ?: when {
                         status.connected -> "已连接"
                         everConnected -> "重连中"
                         else -> "未连接"
                     }
                     val pct = socText ?: (if (status.hasReading("soc")) status.soc.toString() + "%" else "--")
-                    Row {
-                        CouiText(conn, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-                        if (caps.antDetails || status.hasReading("soc")) CouiText(" · $pct", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelPrimary, softWrap = false)
-                    }
+                    val connectionText = if (caps.antDetails || status.hasReading("soc")) "$conn · $pct" else conn
+                    FittedCardText(
+                        text = connectionText,
+                        style = COUITheme.textStyles.bodyM.copy(
+                            fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
+                        ),
+                        preferredFontSize = 12, minFontSize = 10,
+                    )
                 }
+            },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val gap = 8.dp.roundToPx()
+            val loose = constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+            // 右侧最多一半宽，留足左侧电压空间；两个入口共用右边缘。
+            val endConstraints = loose.copy(maxWidth = width / 2)
+            val topEnd = measurables[1].measure(endConstraints)
+            val bottomEnd = measurables[2].measure(endConstraints)
+            val endWidth = maxOf(topEnd.width, bottomEnd.width)
+            val startWidth = (width - endWidth - gap).coerceAtLeast(0)
+            val start = measurables[0].measure(loose.copy(minWidth = startWidth, maxWidth = startWidth))
+            val height = maxOf(start.height, topEnd.height + gap + bottomEnd.height)
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+            layout(width, height) {
+                start.placeRelative(0, 0)
+                topEnd.placeRelative(width - topEnd.width, 0)
+                bottomEnd.placeRelative(width - bottomEnd.width, height - bottomEnd.height)
             }
-        }
         }
     }
 }
@@ -730,30 +690,41 @@ fun StatusCapacityCard(status: BmsStatus, modifier: Modifier = Modifier) {
     }
     if (rows.isEmpty()) return
     SectionCard(modifier) {
-        AdaptiveCardGrid(rows, minWidth = DASHBOARD_CARD_COLUMN_MIN_DP.dp,
-            maxColumns = if (caps.mos || caps.balance) 2 else 1, spacing = 4.dp) { cell, mod ->
-            SRow(cell.first, cell.second, cell.third, mod)
+        // 状态/容量保持横排：六项固定两列三行，不随大小或系统字体退成六行。
+        val columns = if (rows.size > 1 && (caps.mos || caps.balance || caps.capacity)) 2 else 1
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            rows.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    row.forEach { cell -> SRow(cell.first, cell.second, cell.third, Modifier.weight(1f)) }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SRow(dot: Color, label: String, value: String, modifier: Modifier = Modifier) {
-    // 常规值与标签同行；长原因或大字体自然换到下一行，不省略实际读数。
-    FlowRow(
+    // 两列三行保持不变；长 MOS 原因按实际剩余字宽收敛，避免大档位另起一行。
+    Row(
         modifier,
-        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 1 else 2,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             StatusDot(dot)
             Spacer(Modifier.width(6.dp))
-            CouiText(label, fontSize = 10.sp, color = COUITheme.colorScheme.labelSecondary)
+            CouiText(label, fontSize = 10.sp, color = COUITheme.colorScheme.labelSecondary,
+                maxLines = 1, softWrap = false, modifier = Modifier.testTag("status-label-" + label))
         }
-        CouiText(value, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
-            color = COUITheme.colorScheme.labelPrimary)
+        FittedCardText(
+            text = value,
+            style = COUITheme.textStyles.bodyXL.copy(
+                fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+            ),
+            preferredFontSize = 10, minFontSize = 8,
+            modifier = Modifier.weight(1f).wrapContentWidth(Alignment.End).testTag("status-value-" + label),
+        )
     }
 }
 
@@ -781,8 +752,10 @@ fun MetricGridCard(
     status: BmsStatus,
     modifier: Modifier = Modifier,
 ) {
-    val metrics = status.metrics()
     val caps = MockBms.caps.collectAsState().value
+    val metrics = status.metrics().filter { metric ->
+        caps.antDetails || status.hasReading(if (metric.label == "电流") "current" else "power")
+    }
     if (!caps.antDetails && !status.hasReading("current") && !status.hasReading("power")) return
     val powerW = status.powerForGauge()
     val hasData = status.hasData
@@ -801,15 +774,14 @@ fun MetricGridCard(
         onLongClick = { editing = true },
     )
     /** 表盘特性是否启用（双击开关）：背景条、状态立牌、关闭圆点都以它为前提 */
-    val gaugeActive = gaugeOn && stages.isNotEmpty()
+    val gaugeActive = gaugeOn && stages.isNotEmpty() && (caps.antDetails || status.hasReading("power"))
     val bgOn = gaugeActive
     /** 当前条号：0 = 副档位（充电/动能回收，反向绿条）；1/2/3 = 放电档 */
     val barIdx = if (hasData) powerGaugeBarIndex(powerW, stages) else 1
     /** 顶破末档上限：立牌左右轻摇表示到顶 */
     val overTop = hasData && powerGaugeOverTop(powerW, stages)
-    // 进度条作底时文字换用 onSurface 系：onSurfaceVariant 的灰在色块上对比度不足
-    val labelColor = if (bgOn) COUITheme.colorScheme.labelPrimary.copy(alpha = .72f)
-                     else COUITheme.colorScheme.labelSecondary
+    // 主前景不降透明度：读数、标签与时间说明在各档底色上都清楚。
+    val labelColor = COUITheme.colorScheme.labelPrimary
     // 立牌「到顶」左右轻摇：只在 overTop 时才挂载无限动画——常驻的无限动画会让
     // 仪表盘永不空闲、一直满帧刷新（纯耗电）；未到顶时角度恒 0，视觉完全一致
     val shakeDeg = rememberTopShakeDeg(overTop)
@@ -844,11 +816,8 @@ fun MetricGridCard(
                 Column(
                     Modifier.weight(1f).align(Alignment.CenterVertically),
                 ) {
-                    val current = metrics.firstOrNull { it.label == "电流" }
-                    val power = metrics.firstOrNull { it.label == "功率" }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        CenterMetric(current, labelColor, Modifier.weight(1f))
-                        CenterMetric(power, labelColor, Modifier.weight(1f))
+                        metrics.forEach { metric -> CenterMetric(metric, labelColor, Modifier.weight(1f)) }
                     }
                     if (caps.extTimes) {
                         // 只显示当前方向对应的剩余时间；方向用 chargeDirection()（设备状态优先），
@@ -902,7 +871,94 @@ fun MetricGridCard(
     }
 }
 
-/** 居中大读数（卡3 用）：label 小字加粗居上，数值大字居中在下；大字固定 onSurface（色块上仍够对比） */
+private data class RollingCardPart(val text: String, val number: Int? = null, val numberIndex: Int = -1)
+
+private val RollingCardDigits = Regex("[0-9]+")
+
+/** 保留原格式字符串；小数、前导零、符号、单位与连接态不经二次数值换算。 */
+private fun rollingCardParts(text: String): List<RollingCardPart> = buildList {
+    var start = 0
+    RollingCardDigits.findAll(text).forEachIndexed { index, match ->
+        if (match.range.first > start) add(RollingCardPart(text.substring(start, match.range.first)))
+        val digits = match.value
+        // COUI 2.1.0 RollingNumber 只接 Int，minDigits 最多十位；越界仍原样显示。
+        add(RollingCardPart(digits, digits.takeIf { it.length <= 10 }?.toIntOrNull(), index))
+        start = match.range.last + 1
+    }
+    if (start < text.length) add(RollingCardPart(text.substring(start)))
+}
+
+/** 真正的 COUI RollingNumber 承担数字动画；静态分隔符与整段读屏语义保持原文。 */
+@Composable
+private fun RollingCardText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val parts = remember(text) { rollingCardParts(text) }
+    if (parts.none { it.number != null }) {
+        CouiText(text, modifier = modifier, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val digitWidth = remember(style, density) { textMeasurer.measure("0", style).size.width }
+    Row(
+        modifier.clipToBounds().clearAndSetSemantics { contentDescription = text },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        parts.forEachIndexed { index, part ->
+            // 负号出现/消失不重建整数、小数的动画状态；未知态分支则会移除数字组件。
+            key(if (part.number != null) part.numberIndex else -index - 1) {
+                if (part.number != null) {
+                    CouiRollingNumber(
+                        value = part.number,
+                        // 锁住目标字宽，跨位数的旧数字不把小数点/单位临时挤走。
+                        modifier = Modifier.width(with(density) { (digitWidth * part.text.length).toDp() }),
+                        rollOnesDigit = true, minDigits = part.text.length, style = style,
+                    )
+                } else {
+                    CouiText(part.text, style = style, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+/** 固定横排中的单行数字：按 COUI 数字格的实际字宽收敛字号，不改变卡片锚点。 */
+@Composable
+private fun FittedCardText(
+    text: String,
+    style: TextStyle,
+    preferredFontSize: Int,
+    minFontSize: Int,
+    modifier: Modifier = Modifier,
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val parts = remember(text) { rollingCardParts(text) }
+    BoxWithConstraints(modifier) {
+        val availableWidth = constraints.maxWidth
+        fun fits(size: Int): Boolean {
+            val sizedStyle = style.copy(fontSize = size.sp)
+            val digitWidth = textMeasurer.measure("0", sizedStyle).size.width
+            return parts.sumOf { part ->
+                if (part.number != null) digitWidth * part.text.length
+                else textMeasurer.measure(part.text, sizedStyle, maxLines = 1, softWrap = false).size.width
+            } <= availableWidth
+        }
+        var low = minFontSize
+        var high = preferredFontSize
+        while (low < high) {
+            val size = (low + high + 1) / 2
+            if (fits(size)) low = size else high = size - 1
+        }
+        val fittedStyle = style.copy(fontSize = low.sp, color = COUITheme.colorScheme.labelPrimary)
+        if (fits(low)) {
+            RollingCardText(text, style = fittedStyle)
+        } else {
+            // 极端约束仍沿用旧的最小字号/省略策略，避免裁掉一半数字被误读。
+            CouiText(text, style = fittedStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 居中大读数：电流/功率的横向位置固定，数字始终使用不透明主前景。 */
 @Composable
 private fun CenterMetric(m: Metric?, labelColor: Color, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -911,30 +967,13 @@ private fun CenterMetric(m: Metric?, labelColor: Color, modifier: Modifier = Mod
             return@Column
         }
         CouiText("${m.label} · ${m.unit}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = labelColor, maxLines = 1)
-        val valueStyle = COUITheme.textStyles.bodyXL.copy(
-            fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
+        FittedCardText(
+            text = m.value,
+            style = COUITheme.textStyles.bodyXL.copy(
+                fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace,
+            ),
+            preferredFontSize = 22, minFontSize = 12,
         )
-        val textMeasurer = rememberTextMeasurer()
-        BoxWithConstraints {
-            // Compose 1.7.3 没有 TextAutoSize，用实际字宽只缩小放不下的数字。
-            val availableWidth = constraints.maxWidth
-            fun fits(size: Int): Boolean = textMeasurer.measure(
-                m.value, valueStyle.copy(fontSize = size.sp), maxLines = 1, softWrap = false,
-            ).size.width <= availableWidth
-            val fontSize = if (fits(22)) 22 else {
-                var low = 12
-                var high = 21
-                while (low < high) {
-                    val size = (low + high + 1) / 2
-                    if (fits(size)) low = size else high = size - 1
-                }
-                low
-            }
-            CouiText(
-                m.value, style = valueStyle, fontSize = fontSize.sp, color = COUITheme.colorScheme.labelPrimary,
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
@@ -966,32 +1005,47 @@ private fun rememberTopShakeDeg(active: Boolean): Float {
 @Composable
 private fun PowerGaugeBackground(powerW: Int?, stages: List<Int>, hasData: Boolean, modifier: Modifier = Modifier) {
     val dark = isDarkScheme()
+    val colors = COUITheme.colorScheme
     val caps = powerGaugeCaps(stages)
     val barIdx = if (hasData && powerW != null) powerGaugeBarIndex(powerW, stages) else 1
     val fill = if (hasData && powerW != null) powerGaugeBarFill(powerW, stages) else 0f
-    val reversed = barIdx == 0   // 副档位：充电/动能回收，反向（右→左）
+    val reversed = barIdx == 0
+    // 档位语义保留；主色跟随 Monet，蓝/红取 COUI 语义令牌。
     val base = when {
-        !hasData -> BmsColors.OffGray
-        reversed -> BmsColors.GreenFill                                  // 副档位=节能绿同款
-        caps.size <= 1 || barIdx == 1 -> BmsColors.GreenFill             // 节能档
-        barIdx >= caps.size -> BmsColors.BadRed                          // 运动档（末档=红区）
-        else -> BmsColors.ChartBlue                                      // 均衡档
+        !hasData -> colors.labelTertiary
+        reversed || caps.size <= 1 || barIdx == 1 -> colors.primary
+        barIdx >= caps.size -> colors.error
+        else -> colors.blue
     }
-    // 填充与换色都走短动画：进度跟手，跨档瞬间是整条渐变而非硬切
     val animFill by animateFloatAsState(fill, tween(180))
     val animBase by animateColorAsState(base, tween(250))
-    // 填充明度与卡1 电池大卡完全同参：.40（深色 .50）叠在同色 .18/.22 轨道上，
-    // 两张卡的色块亮度一致——不过纯也不过淡
-    val fillAlpha = if (dark) 0.50f else 0.40f
+    // 在不透明主题卡面上混色，避免两层透明色叠出浓底。
+    val track = readableGaugeSurface(colors.cardBackground, animBase, colors.labelPrimary,
+        if (dark) 0.08f else 0.05f)
+    val filled = readableGaugeSurface(colors.cardBackground, animBase, colors.labelPrimary,
+        if (dark) 0.24f else 0.18f)
     Box(
-        modifier.background(animBase.copy(alpha = if (dark) .22f else .18f)),   // 轨道=同色淡底
+        modifier.background(track),
         contentAlignment = if (reversed) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         if (animFill > 0f) Box(
-            Modifier.fillMaxHeight().fillMaxWidth(animFill.coerceIn(0f, 1f))
-                .background(animBase.copy(alpha = fillAlpha))
+            Modifier.fillMaxHeight().fillMaxWidth(animFill.coerceIn(0f, 1f)).background(filled)
         )
     }
+}
+
+/** 自定义种子/Monet 下也优先保护主前景的 4.5:1 对比度。 */
+private fun readableGaugeSurface(surface: Color, tint: Color, foreground: Color, fraction: Float): Color {
+    var amount = fraction
+    repeat(8) {
+        val candidate = lerp(surface, tint, amount)
+        val text = foreground.compositeOver(candidate)
+        val light = maxOf(text.luminance(), candidate.luminance())
+        val dark = minOf(text.luminance(), candidate.luminance())
+        if ((light + 0.05f) / (dark + 0.05f) >= 4.5f) return candidate
+        amount *= 0.5f
+    }
+    return surface
 }
 
 /**
@@ -1022,11 +1076,16 @@ private fun PowerStageDialog(
         { sub = it; error = null }, { s1 = it; error = null },
         { s2 = it; error = null }, { s3 = it; error = null },
     )
-    OverlayDialog(show = true, onDismissRequest = onDismiss) {
+    val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
+    AppBottomSheet(
+        show = true, onDismissRequest = onDismiss,
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
+        materialStroke = blur != null,
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight).clip(RoundedCornerShape(22.dp))
-                .background(COUITheme.colorScheme.cardBackground).padding(18.dp)
+            Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(18.dp)
         ) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             CouiText("功率阶梯（换挡进度条）", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
@@ -1050,14 +1109,14 @@ private fun PowerStageDialog(
             }
             error?.let { CouiText(it, fontSize = 10.sp, color = COUITheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
-                CouiTextButton(text = "取消", onClick = onDismiss)
-                CouiTextButton(text = "确定", onClick = {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("取消", onClick = onDismiss),
+                positive = DialogButtonBarAction("确定", recommended = true, onClick = {
                     val v = parsed()
                     if (v == null) error = "四档均需 1~999999W 整数：副档可为负，放电档为正且互不相同"
                     else onConfirm(v)
-                })
-            }
+                }),
+            )
         }
         }
     }
@@ -1070,8 +1129,8 @@ fun BmsStatus.metrics(off: Boolean = !hasData): List<Metric> {
         Metric("功率", "--", "W"),
     )
     return listOf(
-        Metric("电流", "%.1f".fmt(current), "A"),
-        Metric("功率", power.toString(), "W"),
+        Metric("电流", if (hasReading("current")) "%.1f".fmt(current) else "--", "A"),
+        Metric("功率", if (hasReading("power")) power.toString() else "--", "W"),
     )
 }
 
@@ -1085,7 +1144,7 @@ fun ProtectAlarmCards(status: BmsStatus, onSeeAll: () -> Unit, modifier: Modifie
     // 新板只有收到真实保护/告警位才显示；空数据时隐藏整块，避免空占位卡。
     if (!status.hasData) return
     if (status.protectList.isEmpty() && status.alarmList.isEmpty()) return
-    // IntrinsicSize.Min：两卡按内容较多的一侧撑齐高度（一侧空一侧有条目时不再一高一低）
+    // 父级取较多内容的高度，两个子卡同时填满该高度。
     Row(
         modifier.fillMaxWidth().height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1093,10 +1152,10 @@ fun ProtectAlarmCards(status: BmsStatus, onSeeAll: () -> Unit, modifier: Modifie
         // 条目圆点对齐官方小程序：保护=绿、告警=橙（官方圆点素材色，2026-11-04 复核）
         if (caps.antDetails || status.protectList.isNotEmpty()) PwCard("保护信息", status.protectList.size,
                if (isDarkScheme()) BmsColors.ProtectDotDark else BmsColors.ProtectDot,
-               status.protectList, status.hasData, onSeeAll, Modifier.weight(1f))
+               status.protectList, status.hasData, onSeeAll, Modifier.weight(1f).fillMaxHeight().testTag("protect-card"))
         if (caps.antDetails || status.alarmList.isNotEmpty()) PwCard("告警信息", status.alarmList.size,
                if (isDarkScheme()) BmsColors.WarnDotDark else BmsColors.WarnDot,
-               status.alarmList, status.hasData, onSeeAll, Modifier.weight(1f))
+               status.alarmList, status.hasData, onSeeAll, Modifier.weight(1f).fillMaxHeight().testTag("alarm-card"))
     }
 }
 
@@ -1123,7 +1182,8 @@ private fun PwCard(
                 CouiText(it, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelSecondary)
             }
         }
-        // 无数据时不给点：点开只会看到空详情
+        Spacer(Modifier.weight(1f))
+        // 两侧入口固定底部；无数据时仍不可点。
         CouiText(
             "查看全部 ›", fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
             color = if (hasData) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
@@ -1135,19 +1195,23 @@ private fun PwCard(
 /** 协议约定 -40℃ = 该路未接传感器（RealtimeDecoder 同注），界面直接隐藏 */
 internal const val TEMP_NOT_CONNECTED = -40.0
 
-/**
- * 温度卡：过滤协议未接哨兵，保留所有其他有效通道；按宽度/字体缩放减列。
- */
+/** 温度卡保留全部有效通道，最多三列；六路始终为三列两行。 */
 @Composable
 fun TempCard(temps: List<Pair<String, Double>>, modifier: Modifier = Modifier) {
     SectionCard(modifier) {
         val present = presentTemperatures(temps)
-        SectionHeader("温度", tail = if (present.isEmpty()) "--" else present.size.toString() + " 路")
-    // 温度卡：没有有效温度就不占位（连接后也不显示“未连接 · 无数据”）。
-    if (present.isEmpty()) return@SectionCard
-        // 所有有效通道都保留，包括电量计报告的「电池」「环境」等未分类名称。
-        AdaptiveCardGrid(present, minWidth = 112.dp, maxColumns = 3, spacing = 6.dp) { temp, mod ->
-            TempBox(temp.first, temp.second, mod)
+        DashboardCardHeader("温度", tail = if (present.isEmpty()) "--" else present.size.toString() + " 路")
+        if (present.isEmpty()) return@SectionCard
+        val columns = minOf(3, present.size)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            present.withIndex().toList().chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { (index, temp) ->
+                        TempBox(temp.first, temp.second, Modifier.weight(1f).testTag("temp-cell-$index"))
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -1159,9 +1223,15 @@ private fun TempBox(label: String, value: Double?, modifier: Modifier = Modifier
             .background(COUITheme.colorScheme.container4).padding(horizontal = 9.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        CouiText(label, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = COUITheme.colorScheme.labelSecondary)
-        CouiText(if (value == null) "--" else "%.1f°".fmt(value), fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelPrimary, maxLines = 1, softWrap = false)
+        CouiText(label, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = COUITheme.colorScheme.labelSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        RollingCardText(
+            if (value == null) "--" else "%.1f°".fmt(value),
+            style = COUITheme.textStyles.bodyXL.copy(
+                fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                color = COUITheme.colorScheme.labelPrimary,
+            ),
+        )
     }
 }
 
@@ -1206,7 +1276,13 @@ private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         CouiText(label, fontSize = 8.5.sp, color = COUITheme.colorScheme.labelSecondary, fontWeight = FontWeight.Bold)
-        CouiText(value, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = COUITheme.colorScheme.labelPrimary)
+        RollingCardText(
+            value,
+            style = COUITheme.textStyles.bodyXL.copy(
+                fontSize = 10.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                color = COUITheme.colorScheme.labelPrimary,
+            ),
+        )
     }
 }
 
@@ -1219,8 +1295,8 @@ private fun CellBox(c: CellV, modifier: Modifier = Modifier) {
         else -> COUITheme.colorScheme.container4
     }
     val valueColor = when {
-        c.isMax -> if (isDarkScheme()) Color(0xFFE5A84B) else BmsColors.CellMax
-        c.isMin -> if (isDarkScheme()) Color(0xFF7FA9FF) else BmsColors.CellMin
+        c.isMax -> COUITheme.colorScheme.orange
+        c.isMin -> COUITheme.colorScheme.blue
         else -> COUITheme.colorScheme.labelPrimary
     }
     Box(
@@ -1246,7 +1322,7 @@ private fun CellBox(c: CellV, modifier: Modifier = Modifier) {
         if (!c.missing && c.balancing) Box(
             Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
                 .size(5.dp).clip(CircleShape)
-                .background(COUITheme.colorScheme.primary)
+                .background(COUITheme.colorScheme.green)
         )
     }
 }
@@ -1256,7 +1332,7 @@ private fun CellBox(c: CellV, modifier: Modifier = Modifier) {
 @Composable
 fun TrendCard(current: List<Float>, volt: List<Float>, modifier: Modifier = Modifier) {
     SectionCard(modifier) {
-        SectionHeader("趋势 · 近 5 分钟", tail = "— 电流 ─ 电压")
+        DashboardCardHeader("趋势 · 近 5 分钟", tail = "━ 电流  ┄ 电压")
         val primaryColor = COUITheme.colorScheme.primary
         androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(52.dp)) {
             val w = size.width; val h = size.height
@@ -1283,20 +1359,19 @@ fun ControlButtonsRow(
     chargeOn: Boolean, dischargeOn: Boolean,
     onCharge: () -> Unit, onDischarge: () -> Unit, onForce: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 尚未收到开关状态时，显示未知并禁用切换。 */
+    unknown: Boolean = false,
     /** 未连接时置灰：否则点了只会走一遍确认框再被设备拒绝 */
     enabled: Boolean = true,
 ) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        BigPill("充电开关", chargeOn, Modifier.weight(1f), enabled = enabled, onClick = onCharge)
-        BigPill("放电开关", dischargeOn, Modifier.weight(1f), enabled = enabled, onClick = onDischarge)
-        val (fbg, ffg) = if (enabled) warnPair()
-            else COUITheme.colorScheme.container4 to COUITheme.colorScheme.labelSecondary
-        Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(14.dp))
-            .background(fbg)
-            .then(if (enabled) Modifier.clickable { onForce() } else Modifier),
-            contentAlignment = Alignment.Center) {
-            CouiText("强制充电", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ffg)
-        }
+        BigPill("充电开关", chargeOn, Modifier.weight(1f), enabled = enabled, unknown = unknown, onClick = onCharge)
+        BigPill("放电开关", dischargeOn, Modifier.weight(1f), enabled = enabled, unknown = unknown, onClick = onDischarge)
+        CouiButton(
+            modifier = Modifier.weight(1f),
+            enabled = enabled,
+            onClick = onForce,
+        ) { CouiText("强制充电", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -1306,16 +1381,21 @@ private fun BigPill(
     on: Boolean,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    unknown: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val (bg, fg) = when {
-        !enabled -> COUITheme.colorScheme.container4 to COUITheme.colorScheme.labelSecondary
-        on -> okPair()
-        else -> COUITheme.colorScheme.container4 to COUITheme.colorScheme.labelPrimary
-    }
-    Box(modifier.height(32.dp).clip(RoundedCornerShape(14.dp)).background(bg)
-        .then(if (enabled) Modifier.clickable { onClick() } else Modifier), contentAlignment = Alignment.Center) {
-        CouiText(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg)
+    CouiButton(
+        modifier = modifier.semantics {
+            stateDescription = switchStateText(on, unknown)
+            toggleableState = switchState(on, unknown)
+        },
+        enabled = enabled && !unknown,
+        onClick = onClick,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CouiText(text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            CouiText(if (unknown) "− 未知" else if (on) "已开启" else "已关闭", fontSize = 10.sp)
+        }
     }
 }
 

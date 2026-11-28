@@ -1,7 +1,10 @@
 package io.github.lswlc33.maibms
 
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import io.github.lswlc33.maibms.ui.App
@@ -9,7 +12,14 @@ import io.github.lswlc33.maibms.ui.App
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         AndroidApp.activity = this
         // 挖孔/刘海屏：允许内容延伸进 cutout 区（沉浸），具体避让交给 safeDrawing insets——
         // 不开 ALWAYS 的话横屏时系统不报告挖孔 inset，左侧摄像头区就会压住表盘

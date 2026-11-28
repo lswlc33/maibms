@@ -51,10 +51,13 @@ import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
 import io.github.suqi8.coui.kmp.basic.Icon as CouiIcon
 import io.github.suqi8.coui.kmp.basic.IconButton as CouiIconButton
 import io.github.suqi8.coui.kmp.basic.Scaffold as CouiScaffold
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -221,6 +224,15 @@ fun App(
             // 底栏在三个主标签（含仪表盘变体状态）显示
             val isTabRoot = backStack.isEmpty() && route.isTabRoot()
 
+            // 根层只录制页面，底栏和全局弹窗在录制区域外采样。
+            val appBackdrop = rememberPageBackdrop()
+            val appMaterial = rememberMaterialBackdropProvider(appBackdrop)
+            val appPopupBlur = rememberPopupMaterialBlur(appBackdrop)
+            CompositionLocalProvider(
+                LocalPageBackdrop provides appBackdrop,
+                LocalPopupMaterialBlur provides appPopupBlur,
+            ) {
+            // 根 Scaffold 只承载 Overlay 宿主；各页面独立管理内容安全区。
             CouiScaffold(Modifier.fillMaxSize()) { _ ->
                 Surface(color = COUITheme.colorScheme.backgroundWithCard, modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -242,17 +254,17 @@ fun App(
                     else -> currentTab.value = Route.Dashboard
                 }
             }
-            // 缩短三根页的可滚动视口，而非只在列表末尾加空白；滚动途中也不会被底栏截断。
-            val navClearance = if (isTabRoot && !onCluster) BottomNavHeight else 0.dp
+            // 滚动内容末尾预留浮动底栏与系统手势区；根容器保持铺满，避免重复压缩造成大块留白。
             val navBarPad = if (isTabRoot && !onCluster) BottomNavHeight + 16.dp else 20.dp
             // 非表盘态给内容限宽并居中：平板/横屏手机上不再把手机布局拉成"宽扁脸"
             // （卡片铺满 900dp 时标签与取值被推到屏幕两端、单行卡片拉满全宽）。表盘态铺满整屏
             val contentModifier = if (onCluster) Modifier.fillMaxSize()
                 else Modifier.fillMaxHeight().widthIn(max = ContentMaxWidth).align(Alignment.TopCenter)
-                    .padding(bottom = navClearance)
                     // 窗口过渡：压栈/出栈横向滑动，底栏标签之间按左右顺序横移 + 淡入淡出
                     AnimatedContent(
-                        modifier = contentModifier,
+                        modifier = contentModifier.then(
+                            if (appBackdrop != null) Modifier.layerBackdrop(appBackdrop) else Modifier
+                        ),
                         targetState = route,
                         transitionSpec = {
                             val fromTab = initialState.tabIndex()
@@ -368,13 +380,15 @@ fun App(
                         visible = isTabRoot && !onCluster,
                         enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
                         exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(140)),
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
                     ) {
-                        BottomNav(
-                            current = currentTab.value,
-                            onSelect = { currentTab.value = it; backStack.clear() },
-                            showConfig = !meterMode,
-                        )
+                        CompositionLocalProvider(LocalMaterialBackdrop provides appMaterial) {
+                            BottomNav(
+                                current = currentTab.value,
+                                onSelect = { currentTab.value = it; backStack.clear() },
+                                showConfig = !meterMode,
+                            )
+                        }
                     }
                 }
                 }
@@ -423,6 +437,7 @@ fun App(
                 }
             }
             }
+            }
         }
     }
 }
@@ -444,7 +459,7 @@ val ContentMaxWidth: Dp = 600.dp
 
 /**
  * 悬浮大圆角底栏：左右留 16dp 边、底部让开系统导航条，白卡浮在页面上（带阴影）。
- * 视觉沿用定稿的 M3 语言：选中项是药丸指示器（缩到 44x22）。
+ * 栏体和选中指示器使用 COUI 17 FloatingNavigationBar 的默认几何与材质。
  */
 @Composable
 fun BottomNav(
@@ -483,33 +498,23 @@ fun ScreenScaffold(
     onBack: (() -> Unit)? = null,
     bottomPadding: Dp = 20.dp,
     /** 卡片之间的间距；条目少的稀疏页面可以调大 */
-    contentSpacing: Dp = 7.dp,
+    contentSpacing: Dp = 16.dp,
     /** 顶栏右侧插槽（权限等级标识等） */
     trailing: @Composable (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val background = COUITheme.colorScheme.backgroundWithCard
-    CouiScaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = background,
-        contentWindowInsets = WindowInsets(0),
-        topBar = {
-            SmallTopAppBar(
-                title = title,
-                subtitle = subtitle.orEmpty(),
-                color = background,
-                navigationIcon = {
-                    if (onBack != null) {
-                        CouiIconButton(onClick = onBack) { CouiIcon(COUIIcons.Back, "返回") }
-                    }
-                },
-                actions = { trailing?.invoke() },
-            )
-        },
-    ) { innerPadding ->
+    val scrollState = rememberScrollState()
+    CouiPageScaffold(
+        title = title,
+        subtitle = subtitle.orEmpty(),
+        onBack = onBack,
+        wide = isWideWindow(),
+        actions = { trailing?.invoke() },
+    ) { page ->
         Column(
-            Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp).padding(top = 4.dp, bottom = bottomPadding),
+            Modifier.fillMaxSize().couiPageScroll(page).verticalScroll(scrollState)
+                .padding(page.contentPadding).padding(horizontal = 16.dp)
+                .padding(bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(contentSpacing),
             content = content,
         )
@@ -524,11 +529,15 @@ internal fun AppDialog(
     actions: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    OverlayDialog(
+    val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
+    AppBottomSheet(
         show = true,
         onDismissRequest = onDismiss,
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
+        materialStroke = blur != null,
         content = {
-            BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.fillMaxWidth().heightIn(max = maxHeight)
                         .padding(horizontal = 18.dp),

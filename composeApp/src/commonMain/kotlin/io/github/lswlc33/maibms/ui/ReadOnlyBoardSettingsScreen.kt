@@ -76,7 +76,7 @@ fun ReadOnlyBoardSettingsScreen(
     // COUI 官方二级页骨架：固定小标题、返回按钮、页面 backdrop 与统一内容边距。
     CouiPageScaffold(
         title = "只读参数",
-        subtitle = "${family.label} · 已读取 ${settings.size} 项",
+        subtitle = family.label,
         onBack = onBack,
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
@@ -97,22 +97,28 @@ fun ReadOnlyBoardSettingsScreen(
                     start = pagePadding.calculateLeftPadding(layoutDirection) + 12.dp,
                     end = pagePadding.calculateRightPadding(layoutDirection) + 12.dp,
                     top = pagePadding.calculateTopPadding(),
-                    bottom = bottomPadding,
+                    bottom = maxOf(pagePadding.calculateBottomPadding(), bottomPadding),
                 ),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            if (preview) InfoBanner("快照中的只读参数", kind = "info")
-            else if (!connected) InfoBanner(
-                if (fromCache) "未连接 · 显示上次成功读取的参数缓存" else "未连接设备",
-                kind = "info", action = "连接设备", onAction = onConnect,
-            )
-            error?.let { InfoBanner(it, kind = "warn") }
-            if (family == DeviceFamily.Yadi || family == DeviceFamily.Mingtang) {
-                InfoBanner(
-                    if (family == DeviceFamily.Mingtang) "实验性只读接入：总压单位的公开资料有冲突，请先与原厂读数核对；尚未完成真机验证。"
-                    else "实验性只读接入：仅显示有依据的基础读数，容量和状态保留原始值；尚未完成真机验证。",
-                    kind = "info",
-                )
+            if (preview || !connected || error != null || family == DeviceFamily.Yadi || family == DeviceFamily.Mingtang) {
+                Column(
+                    Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (preview) InfoBanner("快照中的只读参数", kind = "info")
+                    else if (!connected) InfoBanner(
+                        if (fromCache) "未连接 · 显示上次成功读取的参数缓存" else "未连接设备",
+                        kind = "info", action = "连接设备", onAction = onConnect,
+                    )
+                    error?.let { InfoBanner(it, kind = "warn") }
+                    if (family == DeviceFamily.Yadi || family == DeviceFamily.Mingtang) {
+                        InfoBanner(
+                            if (family == DeviceFamily.Mingtang) "实验性只读接入：总压单位的公开资料有冲突，请先与原厂读数核对；尚未完成真机验证。"
+                            else "实验性只读接入：仅显示有依据的基础读数，容量和状态保留原始值；尚未完成真机验证。",
+                            kind = "info",
+                        )
+                    }
+                }
             }
             if (family == DeviceFamily.Jbd) {
                 ReadOnlyCouiCard {
@@ -130,9 +136,13 @@ fun ReadOnlyBoardSettingsScreen(
                     }
                 }
             }
-            if (settings.isEmpty()) InfoBanner(
-                if (connected) "等待设备返回可直接读取的参数…" else "连接后自动读取参数", kind = "info",
-            )
+            if (settings.isEmpty()) {
+                Column(Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+                    InfoBanner(
+                        if (connected) "等待设备返回可直接读取的参数…" else "连接后自动读取参数", kind = "info",
+                    )
+                }
+            }
             settings.groupBy { it.group }.forEach { (group, rows) ->
                 ReadOnlyCouiSection(group) {
                     rows.forEach { row ->

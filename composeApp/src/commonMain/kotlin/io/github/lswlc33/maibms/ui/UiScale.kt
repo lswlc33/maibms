@@ -17,9 +17,9 @@ import io.github.lswlc33.maibms.data.nearestUiScale
  * （sp 还要再乘 fontScale），所以改密度即整体缩放：Material 组件的内距、`Canvas` 绘制、
  * `Text` 字号、`Dp` 取整全部跟着走，不需要逐处改尺寸（这就是"现成办法"，框架自带）。
  *
- * - 落盘：`AppStore.uiScale`（四档预设，读写都吸附到最近档位）
+ * - 落盘：`AppStore.uiScale`（五档预设，读写都吸附到最近档位）
  * - 应用：[ApplyUiScale]（由 [BmsTheme] 调用）。所有入口都渲染在主题之下，所以改一处即处处生效；
- *   离屏截图工具不注入落盘 store，截图恒为标准档，可复现
+ *   离屏截图工具可显式指定档位与物理密度，逐档验证相同数据的显示效果
  */
 internal val uiScaleState: MutableState<Float> = mutableStateOf(AppStore.uiScale)
 
@@ -38,6 +38,19 @@ fun setUiScale(v: Float) {
  * 嵌套几层结果都一样。
  */
 private val LocalBaseDensity = compositionLocalOf<Density?> { null }
+
+/** Card spacing is tuned for each size; data grids keep their horizontal slots. */
+internal data class DashboardLayout(val cardGap: androidx.compose.ui.unit.Dp)
+
+internal fun dashboardLayoutFor(scale: Float): DashboardLayout = DashboardLayout(
+    androidx.compose.ui.unit.Dp(when {
+        scale <= .70f -> 8f
+        scale <= .85f -> 10f
+        scale <= 1f -> 12f
+        scale <= 1.15f -> 12f
+        else -> 12f
+    })
+)
 
 /** 按当前档位包一层密度（由 [BmsTheme] 调用；重复调用结果相同，可安全嵌套） */
 @Composable
