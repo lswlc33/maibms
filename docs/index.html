@@ -279,6 +279,10 @@
     font:inherit; font-size:13px; padding:8px 14px; border-radius:10px; transition:.18s;
   }
   .copy-btn:hover{color:var(--text); border-color:var(--line-strong)}
+  .copy-btn:disabled{opacity:.55; cursor:wait}
+  .dl-card[aria-disabled="true"]{opacity:.65; cursor:default}
+  .dl-card[aria-disabled="true"]:hover{border-color:var(--line); transform:none}
+  .dl-card[aria-disabled="true"] .go{color:var(--faint)}
 
   .notes{display:grid; grid-template-columns:repeat(2,1fr); gap:16px; margin-top:26px}
   .note{
@@ -462,7 +466,7 @@
   </section>
 
   <!-- ================= DOWNLOAD ================= -->
-  <section id="download">
+  <section id="download" data-release-state="checking" aria-busy="true">
     <div class="wrap">
       <div class="sec-head">
         <div class="kicker">DOWNLOAD</div>
@@ -476,27 +480,27 @@
             <button data-ver="stable" class="on" role="tab" type="button"><span class="dot"></span>正式版</button>
             <button data-ver="beta" role="tab" type="button"><span class="dot"></span>测试版</button>
           </div>
-          <div class="dl-ver" id="verInfo">正在读取最新版本…</div>
+          <div class="dl-ver" id="verInfo" role="status" aria-live="polite">正在检查最新版本…</div>
         </div>
 
         <div class="dl-grid">
-          <a class="dl-card" id="cardApk" href="#">
+          <a class="dl-card" id="cardApk" data-state="checking" aria-disabled="true" tabindex="-1">
             <span class="ribbon">Android</span>
             <div class="os">
               <div class="glyph">🤖</div>
               <div><h3>APK 安装包</h3><small>ANDROID 8.0+</small></div>
             </div>
-            <div class="meta" id="apkMeta">…</div>
+            <div class="meta" id="apkMeta">检查完成后显示下载链接</div>
             <span class="go">下载 APK <span class="arrow">→</span></span>
           </a>
 
-          <a class="dl-card" id="cardIpa" href="#">
+          <a class="dl-card" id="cardIpa" data-state="checking" aria-disabled="true" tabindex="-1">
             <span class="ribbon">iOS</span>
             <div class="os">
               <div class="glyph"></div>
               <div><h3>IPA 安装包</h3><small>未签名 · 需自签</small></div>
             </div>
-            <div class="meta" id="ipaMeta">…</div>
+            <div class="meta" id="ipaMeta">检查完成后显示下载链接</div>
             <span class="go">下载 IPA <span class="arrow">→</span></span>
           </a>
 
@@ -519,7 +523,8 @@
         </div>
 
         <div class="dl-foot">
-          <button class="copy-btn" id="copyBtn" type="button">复制当前下载直链</button>
+          <button class="copy-btn" id="copyBtn" type="button" disabled>复制当前下载直链</button>
+          <button class="copy-btn" id="refreshBtn" type="button" disabled>检查中…</button>
           <a href="https://github.com/lswlc33/maibms/releases" target="_blank" rel="noopener">查看全部版本（GitHub Releases）</a>
           <span id="footHint"></span>
         </div>
@@ -607,186 +612,142 @@
     { id:"official",   name:"GitHub 官方直连",     flag:"直连", prefix:"" }
   ];
 
-  /* 内联兜底 = 最后一次已知可用的版本快照，只有「接口连不上」时才会被用户看到
-     （国内访问 api.github.com 慢或被挡并不少见）。联网后立刻被真实数据覆盖。
-     下面四个常量由 release.yml 在发版时自动改写（见「提交版本号」步骤），别手改格式：
-     文件名统一按 maibms-<版本>.apk / maibms-<版本>-unsigned.ipa 拼，所以只需要版本号。 */
+  /* 发布工作流维护的版本记录不再作为下载兜底：只有本次接口确认的资产可以下载。
+     保留以下四行格式，供 release.yml 更新版本记录。 */
   var FALLBACK_TAG_STABLE = "10-0.1.9";
   var FALLBACK_VER_STABLE = "0.1.9";
   var FALLBACK_TAG_BETA = "v0.1.9-beta.48";
   var FALLBACK_VER_BETA = "0.1.9-beta.48";
 
-  var FALLBACK = {
-    stable: { tag:FALLBACK_TAG_STABLE, ver:FALLBACK_VER_STABLE,
-              apk:"maibms-" + FALLBACK_VER_STABLE + ".apk", apkSize:0,
-              ipa:"maibms-" + FALLBACK_VER_STABLE + "-unsigned.ipa", ipaSize:0 },
-    beta:   { tag:FALLBACK_TAG_BETA, ver:FALLBACK_VER_BETA,
-              apk:"maibms-" + FALLBACK_VER_BETA + ".apk", apkSize:0,
-              ipa:"maibms-" + FALLBACK_VER_BETA + "-unsigned.ipa", ipaSize:0 }
-  };
-
-  /* 正式版不单独发 ipa：先用内联兜底里的测试版 ipa 占位，联网后再被最新值覆盖 */
-  var FALLBACK_IPA = FALLBACK.beta.ipa
-    ? { tag:FALLBACK.beta.tag, asset:FALLBACK.beta.ipa, size:FALLBACK.beta.ipaSize }
-    : null;
-
-  /* 上次成功拉到的数据缓存到本地：回访时先拿它渲染，不用干等接口（实测国内会到 10 秒级） */
-  var CACHE_KEY = "mai-releases";
-  /* 缓存/重拉的新鲜度阈值：缓存超过 1 小时不再直接当「离线数据」上屏（标注为缓存并立即校验）；
-     页面重新可见/获得焦点时距上次成功拉取超过 5 分钟就重查一次——手机上切走再切回来，
-     版本号就能自己跟上（用户反馈：上次点开过的页面回来后版本可能停在旧的） */
-  var CACHE_STALE_MS = 60 * 60 * 1000;
   var REFOCUS_RECHECK_MS = 5 * 60 * 1000;
-
-  /* src：loading = 正在拉接口 / live = 接口数据 / cache = 本地缓存 / fallback = 内置兜底 */
-  var state = { ver:"stable", node:0, releases:JSON.parse(JSON.stringify(FALLBACK)), src:"loading", ipaFallback:FALLBACK_IPA };
-  var lastFetchOkAt = 0;   /* 上次成功拉到接口的时间戳（自校验/重试的节拍基准） */
-  var retryTimer = null;   /* 失败退避重试的句柄 */
-  var retryDelays = [15000, 30000, 60000];   /* 一次会话内最多退避三次，之后交给「重新可见时重查」 */
+  var REQUEST_TIMEOUT_MS = 15000;
+  var state = { ver:"stable", node:0, releases:{stable:null, beta:null}, src:"checking", ipaFallback:null };
+  var lastFetchOkAt = 0, lastAttemptAt = 0, requestSerial = 0;
+  var inFlight = null, retryTimer = null;
+  var retryDelays = [15000, 30000, 60000];
 
   function $(s){ return document.querySelector(s); }
   function all(s){ return Array.prototype.slice.call(document.querySelectorAll(s)); }
-
+  function escapeHtml(value){
+    return String(value).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;", "'":"&#39;"}[c];
+    });
+  }
   function fmtSize(bytes){
     if(!bytes) return "";
     var mb = bytes / 1048576;
     return (mb >= 1 ? mb.toFixed(1) + " MB" : Math.max(1, Math.round(bytes/1024)) + " KB");
   }
-
   function parseRelease(rel){
-    var apk = rel.assets.filter(function(a){ return /\.apk$/i.test(a.name); })[0];
-    var ipa = rel.assets.filter(function(a){ return /\.ipa$/i.test(a.name); })[0];
-    var ver = apk ? apk.name.replace(/^maibms-/i,"").replace(/\.apk$/i,"") : rel.tag_name.replace(/^v/,"");
-    return {
-      tag: rel.tag_name, ver: ver,
-      apk: apk ? apk.name : null, apkSize: apk ? apk.size : 0,
-      ipa: ipa ? ipa.name : null, ipaSize: ipa ? ipa.size : 0
-    };
+    var apk = rel.assets.filter(function(a){ return a && typeof a.name === "string" && /\.apk$/i.test(a.name); })[0];
+    var ipa = rel.assets.filter(function(a){ return a && typeof a.name === "string" && /\.ipa$/i.test(a.name); })[0];
+    return { tag:rel.tag_name,
+      ver:apk ? apk.name.replace(/^maibms-/i, "").replace(/\.apk$/i, "") : rel.tag_name.replace(/^v/, ""),
+      apk:apk ? apk.name : null, apkSize:apk ? apk.size : 0,
+      ipa:ipa ? ipa.name : null, ipaSize:ipa ? ipa.size : 0 };
   }
-
+  function releaseSnapshot(list){
+    if(!Array.isArray(list)) throw new Error("Invalid release response");
+    if(list.some(function(r){ return !r || typeof r !== "object" || Array.isArray(r); })) throw new Error("Invalid release entry");
+    var pub = list.filter(function(r){ return !r.draft; });
+    pub.forEach(function(r){
+      if(typeof r.tag_name !== "string" || !r.tag_name || !Array.isArray(r.assets)) throw new Error("Invalid release entry");
+    });
+    pub.sort(function(a,b){
+      return (Date.parse(b.published_at || b.created_at) || 0) - (Date.parse(a.published_at || a.created_at) || 0);
+    });
+    var stableRel = pub.filter(function(r){ return !r.prerelease; })[0];
+    var betaRel = pub.filter(function(r){ return r.prerelease; })[0];
+    var stable = stableRel ? parseRelease(stableRel) : null;
+    var beta = betaRel ? parseRelease(betaRel) : null;
+    // 正式版无 IPA 时，只使用本次检查中最新测试版的 IPA；不跨过缺包的新版本取旧包。
+    return {stable:stable, beta:beta, ipaFallback:beta && beta.ipa ? {tag:beta.tag, asset:beta.ipa, size:beta.ipaSize} : null};
+  }
   function urlFor(tag, asset){
     if(!tag || !asset) return null;
     return NODES[state.node].prefix + RELEASE_BASE + encodeURIComponent(tag) + "/" + encodeURIComponent(asset);
   }
-
-  /* 正式版目前不单独发 ipa：取仓库里最新的一个 iOS 包作为兜底 */
-  function newestIpa(list){
-    for(var i=0;i<list.length;i++){
-      var ipa = list[i].assets.filter(function(a){ return /\.ipa$/i.test(a.name); })[0];
-      if(ipa) return { tag:list[i].tag_name, asset:ipa.name, size:ipa.size };
-    }
-    return null;
+  function setDownload(card, url, status){
+    card.dataset.state = status;
+    card.setAttribute("aria-disabled", url ? "false" : "true");
+    card.removeAttribute("target");
+    if(url){ card.href = url; card.removeAttribute("tabindex"); }
+    else { card.removeAttribute("href"); card.setAttribute("tabindex", "-1"); }
   }
-
   function render(){
-    var rel = state.releases[state.ver];
-    var isBeta = state.ver === "beta";
+    var rel = state.releases[state.ver], verified = state.src === "ready";
+    var checking = state.src === "checking", isBeta = state.ver === "beta";
+    var apkUrl = verified && rel ? urlFor(rel.tag, rel.apk) : null;
+    var ipa = verified && rel ? (rel.ipa ? {tag:rel.tag, asset:rel.ipa, size:rel.ipaSize} : (!isBeta ? state.ipaFallback : null)) : null;
+    var ipaUrl = ipa ? urlFor(ipa.tag, ipa.asset) : null;
+    var status = checking ? "checking" : (verified ? "unavailable" : "error");
+    $("#download").dataset.releaseState = state.src;
+    $("#download").setAttribute("aria-busy", checking ? "true" : "false");
+    setDownload($("#cardApk"), apkUrl, apkUrl ? "ok" : status);
+    setDownload($("#cardIpa"), ipaUrl, ipaUrl ? "ok" : status);
+    $("#copyBtn").disabled = !apkUrl;
+    $("#copyBtn").textContent = "复制当前下载直链";
+    $("#refreshBtn").disabled = checking;
+    $("#refreshBtn").textContent = checking ? "检查中…" : "重新检查";
 
-    var srcNote = "";
-    if(state.src === "loading")      srcNote = " <span style='color:var(--faint)'>· 正在获取最新版本…</span>";
-    else if(state.src === "cache")   srcNote = " <span style='color:var(--faint)'>· " + (cacheIsStale() ? "缓存数据 · 正在校验…" : "离线数据") + "</span>";
-    else if(state.src === "fallback")srcNote = " <span style='color:var(--faint)'>· 离线数据，可能不是最新</span>";
-
-    $("#verInfo").innerHTML = (isBeta ? "测试版" : "正式版") + " · <b>v" + rel.ver + "</b>" + srcNote;
-
-    /* APK */
-    var apkUrl = urlFor(rel.tag, rel.apk);
-    var apkCard = $("#cardApk");
-    if(apkUrl){
-      apkCard.href = apkUrl; apkCard.dataset.state = "ok";
-      $("#apkMeta").innerHTML = "版本 <b>v" + rel.ver + "</b>" + (rel.apkSize ? " · " + fmtSize(rel.apkSize) : "") +
-        "<br><code>" + rel.apk + "</code>";
+    if(checking){
+      $("#verInfo").textContent = (isBeta ? "测试版" : "正式版") + " · 正在检查最新版本…";
+      $("#apkMeta").textContent = $("#ipaMeta").textContent = "检查完成后显示下载链接";
+    }else if(!verified){
+      $("#verInfo").textContent = (isBeta ? "测试版" : "正式版") + " · 检查失败，下载入口已暂停";
+      $("#apkMeta").textContent = $("#ipaMeta").textContent = "无法确认最新版本，请重新检查或查看 GitHub Releases";
     }else{
-      apkCard.href = "https://github.com/" + REPO + "/releases"; apkCard.target = "_blank";
-      apkCard.dataset.state = "warn";
-      $("#apkMeta").textContent = "该版本暂无 APK 产物，去 Releases 看看";
+      $("#verInfo").innerHTML = (isBeta ? "测试版" : "正式版") + (rel ? " · <b>v" + escapeHtml(rel.ver) + "</b> · 已检查" : " · 暂无公开版本");
+      $("#apkMeta").innerHTML = apkUrl ? "版本 <b>v" + escapeHtml(rel.ver) + "</b>" + (rel.apkSize ? " · " + fmtSize(rel.apkSize) : "") + "<br><code>" + escapeHtml(rel.apk) + "</code>" : (rel ? "该版本尚无 APK 产物，请稍后重新检查" : "该通道暂无 APK 版本");
+      $("#ipaMeta").innerHTML = ipaUrl ? (rel.ipa ? "版本 <b>v" + escapeHtml(rel.ver) + "</b>" : "<b>最新测试版 iOS 包</b> · " + escapeHtml(ipa.tag)) + (ipa.size ? " · " + fmtSize(ipa.size) : "") + "<br><code>" + escapeHtml(ipa.asset) + "</code>" : (rel ? "该版本尚无 IPA 产物，请稍后重新检查" : "该通道暂无 IPA 版本");
     }
-
-    /* IPA */
-    var ipaTag   = rel.ipa ? rel.tag : (state.ipaFallback ? state.ipaFallback.tag : null);
-    var ipaAsset = rel.ipa ? rel.ipa : (state.ipaFallback ? state.ipaFallback.asset : null);
-    var ipaSize  = rel.ipa ? rel.ipaSize : (state.ipaFallback ? state.ipaFallback.size : 0);
-    var ipaUrl = urlFor(ipaTag, ipaAsset);
-    var ipaCard = $("#cardIpa");
-    if(ipaUrl){
-      ipaCard.href = ipaUrl; ipaCard.dataset.state = rel.ipa ? "ok" : "warn";
-      $("#ipaMeta").innerHTML = (rel.ipa ? "版本 <b>v" + rel.ver + "</b>" : "<b>随测试版同步发布</b>") +
-        (ipaSize ? " · " + fmtSize(ipaSize) : "") + "<br><code>" + ipaAsset + "</code>";
-    }else{
-      ipaCard.href = "https://github.com/" + REPO + "/releases"; ipaCard.target = "_blank";
-      ipaCard.dataset.state = "warn";
-      $("#ipaMeta").textContent = "暂无 IPA 产物，去 Releases 看看";
-    }
-
-    /* 节点与提示 */
-    all(".chip").forEach(function(c, i){ c.classList.toggle("on", i === state.node); });
-    $("#footHint").textContent = "当前节点：" + NODES[state.node].name;
-
-    // 这段要按当前状态双向设置：正式版自带 ipa 时用常规说明，否则说明「随测试版发布」。
-    // 只在「没有 ipa 时替换」会出 bug——加载中先替换成测试版文案，接口回来后就换不回去了
+    all("#verSeg button").forEach(function(b){
+      var selected = b.dataset.ver === state.ver;
+      b.classList.toggle("on", selected); b.setAttribute("aria-selected", selected ? "true" : "false");
+    });
+    all(".chip").forEach(function(c,i){
+      c.classList.toggle("on", i === state.node); c.setAttribute("aria-pressed", i === state.node ? "true" : "false");
+    });
+    $("#footHint").textContent = "当前节点：" + NODES[state.node].name + (!verified && !checking ? " · 旧缓存不会用于下载" : "");
     var noteP = $("#noteIos").querySelector("p");
-    if(state.releases.stable.ipa){
-      noteP.innerHTML = "用 Sideloadly / 爱思助手 / AltStore 以你的 Apple ID 自签后安装。免费 Apple ID 签名 <b>7 天过期</b>，到期重签即可；首次启动需在「设置 → 通用 → VPN与设备管理」信任证书。";
-    }else{
-      noteP.innerHTML = "iOS 未签名包当前随<b>测试版</b>同步发布，在正式版下点这个按钮取到的就是最新 iOS 包。用 Sideloadly / 爱思助手 / AltStore 以你的 Apple ID 自签安装，免费账号签名 <b>7 天过期</b>。";
-    }
+    noteP.innerHTML = verified && rel && !rel.ipa && ipa ? "正式版暂不单独提供 iOS 包，此处提供本次已检查的<b>最新测试版 IPA</b>。安装前请确认上方版本；未签名 IPA 需自签安装。" : "iOS 提供未签名 IPA，需使用自己的 Apple ID 自签安装。请以上方检查完成后显示的版本和文件名为准。";
   }
-
   function buildChips(){
     var box = $("#chips"); box.innerHTML = "";
-    NODES.forEach(function(n, i){
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip" + (i === 0 ? " on" : "");
+    NODES.forEach(function(n,i){
+      var b = document.createElement("button"); b.type = "button"; b.className = "chip";
       b.innerHTML = "<span class='flag'>" + n.flag + "</span>" + n.name;
       b.addEventListener("click", function(){ state.node = i; render(); flashDownload(); });
       box.appendChild(b);
     });
   }
-
   function bindSeg(){
     all("#verSeg button").forEach(function(btn){
-      btn.addEventListener("click", function(){
-        state.ver = btn.dataset.ver;
-        all("#verSeg button").forEach(function(b){ b.classList.toggle("on", b === btn); });
-        render();
-        flashDownload();
-      });
+      btn.addEventListener("click", function(){ state.ver = btn.dataset.ver; render(); flashDownload(); });
     });
   }
-
-  /* 切换节点 / 版本后让下载卡片闪一次，否则用户看不出链接已经换了 */
   function flashDownload(){
     var targets = [$("#cardApk"), $("#cardIpa"), $("#footHint")];
-    targets.forEach(function(el){
-      el.classList.remove("flash");
-      void el.offsetWidth;      /* 强制重排，保证连点也能重放动画 */
-      el.classList.add("flash");
-    });
+    targets.forEach(function(el){ el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); });
     window.clearTimeout(flashDownload._t);
-    flashDownload._t = window.setTimeout(function(){
-      targets.forEach(function(el){ el.classList.remove("flash"); });
-    }, 900);
+    flashDownload._t = window.setTimeout(function(){ targets.forEach(function(el){ el.classList.remove("flash"); }); }, 900);
   }
-
   function bindCopy(){
     $("#copyBtn").addEventListener("click", function(){
-      var rel = state.releases[state.ver];
-      var url = urlFor(rel.tag, rel.apk) || urlFor(state.releases.stable.tag, state.releases.stable.apk);
-      if(!url) return;
-      var btn = $("#copyBtn");
-      var done = function(){ var t = btn.textContent; btn.textContent = "已复制 ✓"; setTimeout(function(){ btn.textContent = t; }, 1600); };
+      // 复制和下载始终取同一个、当前通道的已验证链接，不能回退到另一通道。
+      var card = $("#cardApk"), url = card.getAttribute("href");
+      if(state.src !== "ready" || !url || card.getAttribute("aria-disabled") === "true") return;
+      var btn = $("#copyBtn"), copiedLabel = "已复制 ✓";
+      var isCurrent = function(){ return state.src === "ready" && card.getAttribute("href") === url && card.getAttribute("aria-disabled") !== "true"; };
+      var done = function(){ if(!isCurrent()) return; btn.textContent = copiedLabel; setTimeout(function(){ if(isCurrent() && btn.textContent === copiedLabel) btn.textContent = "复制当前下载直链"; }, 1600); };
+      var promptCurrent = function(){ if(isCurrent()) window.prompt("复制下载直链：", url); };
       if(navigator.clipboard && navigator.clipboard.writeText){
-        navigator.clipboard.writeText(url).then(done, function(){ window.prompt("复制下载直链：", url); });
-      }else{
-        window.prompt("复制下载直链：", url);
-      }
+        try{ navigator.clipboard.writeText(url).then(done, promptCurrent); }catch(error){ promptCurrent(); }
+      }else{ promptCurrent(); }
     });
   }
-
   function bindTheme(){
-    var saved = null;
-    try{ saved = localStorage.getItem("mai-theme"); }catch(e){}
+    var saved = null; try{ saved = localStorage.getItem("mai-theme"); }catch(e){}
     var initial = saved || ((window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark");
     document.documentElement.setAttribute("data-theme", initial);
     $("#themeBtn").addEventListener("click", function(){
@@ -795,133 +756,62 @@
       try{ localStorage.setItem("mai-theme", now); }catch(e){}
     });
   }
-
-  function applyData(data, src){
-    if(data.stable) state.releases.stable = data.stable;
-    if(data.beta)   state.releases.beta   = data.beta;
-    if(data.ipaFallback !== undefined) state.ipaFallback = data.ipaFallback;
-    state.src = src;
-    render();
-  }
-
-  function readCache(){
-    try{
-      var raw = window.localStorage.getItem(CACHE_KEY);
-      if(!raw) return null;
-      var d = JSON.parse(raw);
-      return (d && d.stable && d.beta) ? d : null;
-    }catch(e){ return null; }
-  }
-
-  /* 缓存是否已不可信（超过新鲜度阈值）：陈旧缓存只作占位并立即后台校验，不再标成「离线数据」 */
-  function cacheIsStale(){
-    try{
-      var ts = parseInt(window.localStorage.getItem(CACHE_KEY + ":ts"), 10);
-      return !ts || (Date.now() - ts) > CACHE_STALE_MS;
-    }catch(e){ return true; }
-  }
-
-  function writeCache(d){
-    try{
-      window.localStorage.setItem(CACHE_KEY, JSON.stringify(d));
-      window.localStorage.setItem(CACHE_KEY + ":ts", String(Date.now()));
-    }catch(e){}
-  }
-
-  /* 版本是否比当前页面上显示的更新（自校验用）：正式/测试任一渠道变新就算 */
-  function newerThan(received, rendered){
-    function key(r){ return (r && r.stable ? r.stable.ver : "") + "/" + (r && r.beta ? r.beta.ver : ""); }
-    function split(v){ var m = /^(\d+)\.(\d+)\.(\d+)(?:-(.*))?$/.exec(v || ""); return m ? [+m[1], +m[2], +m[3], m[4] || ""] : null; }
-    function isNewer(a, b){
-      var pa = split(a), pb = split(b);
-      if(!pa || !pb) return a !== b;
-      for(var i = 0; i < 3; i++){ if(pa[i] !== pb[i]) return pa[i] > pb[i]; }
-      var ra = pa[3], rb = pb[3];
-      if(ra === rb) return false;
-      if(!ra) return true;      /* 无后缀 = 正式版，比同号 beta 新 */
-      if(!rb) return false;
-      var na = /^(\d+)\./.exec(ra), nb = /^(\d+)\./.exec(rb);
-      return na && nb ? +na[1] > +nb[1] : ra > rb;
-    }
-    return key(received) !== key(rendered) &&
-           (isNewer(received.stable && received.stable.ver, rendered.stable && rendered.stable.ver) ||
-            isNewer(received.beta && received.beta.ver, rendered.beta && rendered.beta.ver));
-  }
-
-  function loadReleases(){
-    if(!window.fetch){ state.src = "fallback"; render(); return; }
-    // 国内拉 api.github.com 可能很慢：15 秒还不回来就放弃，留现有数据在页面上，别把界面卡住
-    var ctrl = window.AbortController ? new AbortController() : null;
-    var timer = ctrl ? window.setTimeout(function(){ ctrl.abort(); }, 15000) : null;
-    fetch("https://api.github.com/repos/" + REPO + "/releases?per_page=30",
-          { headers:{ "Accept":"application/vnd.github+json" }, signal: ctrl ? ctrl.signal : undefined })
-      .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function(list){
-        if(!Array.isArray(list) || !list.length) throw new Error("empty");
-        var pub = list.filter(function(r){ return !r.draft; });
-        var stableRel = pub.filter(function(r){ return !r.prerelease; })[0];
-        var betaRel   = pub.filter(function(r){ return r.prerelease; })[0];
-        var data = {
-          stable: stableRel ? parseRelease(stableRel) : state.releases.stable,
-          beta:   betaRel ? parseRelease(betaRel) : state.releases.beta,
-          ipaFallback: newestIpa(pub)
-        };
-        if(timer) window.clearTimeout(timer);
-        lastFetchOkAt = Date.now();
-        cancelRetry();
-        writeCache(data);
-        // 自校验：接口拿到的比屏上显示的新（比如回到页面时 HTTP 缓存/旧缓存刚被覆盖），
-        // 换上数据并把下载卡片闪一次，让「版本变了」看得见
-        var updated = newerThan(data, state.releases);
-        applyData(data, "live");
-        if(updated) flashDownload();
-      })
-      .catch(function(){
-        if(timer) window.clearTimeout(timer);
-        // 拉不到就保留现有数据（本地缓存或内置兜底），只把来源标出来，并退避重试——
-        // 一次失败就躺平的话，国内弱网下页面会一直停在旧缓存上（用户反馈的「不及时刷新」）
-        state.src = (state.src === "cache") ? "cache" : "fallback";
-        render();
-        scheduleRetry();
-      });
-  }
-
-  /* 失败退避重试：15s → 30s → 60s 各试一次；成功或页面关闭为止 */
-  function scheduleRetry(){
-    if(retryTimer || !retryDelays.length || !window.fetch) return;
-    var delay = retryDelays.shift();
-    retryTimer = window.setTimeout(function(){
-      retryTimer = null;
-      loadReleases();
-    }, delay);
-  }
-
   function cancelRetry(){
     if(retryTimer){ window.clearTimeout(retryTimer); retryTimer = null; }
     retryDelays = [15000, 30000, 60000];
   }
-
-  /* 页面重新可见/获得焦点时的自检：距上次成功拉取超过阈值就重查一次。
-     手机上「切到别的应用再切回来」、桌面上「切走标签页再回来」都会走到这里，
-     版本号因此能自己跟上，不用用户手动刷新 */
-  function bindRecheck(){
-    if(!window.fetch || !document.addEventListener) return;
-    function recheck(){
-      if(document.hidden) return;
-      if(Date.now() - lastFetchOkAt >= REFOCUS_RECHECK_MS) loadReleases();
+  function scheduleRetry(){
+    if(retryTimer || !retryDelays.length || !window.fetch) return;
+    retryTimer = window.setTimeout(function(){ retryTimer = null; loadReleases(); }, retryDelays.shift());
+  }
+  function loadReleases(){
+    // focus / pageshow / visibilitychange 共用一个请求，避免慢响应覆盖新结果。
+    if(inFlight) return inFlight;
+    if(retryTimer){ window.clearTimeout(retryTimer); retryTimer = null; }
+    state.src = "checking"; render();
+    lastAttemptAt = Date.now();
+    var id = ++requestSerial, settled = false, timer = null;
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var complete;
+    var pending = new Promise(function(resolve){ complete = resolve; });
+    inFlight = pending;
+    function finish(error, data){
+      if(settled || id !== requestSerial) return;
+      settled = true; if(timer) window.clearTimeout(timer); inFlight = null;
+      if(error){ state.src = "error"; render(); scheduleRetry(); }
+      else {
+        state.releases = {stable:data.stable, beta:data.beta}; state.ipaFallback = data.ipaFallback;
+        lastFetchOkAt = Date.now(); cancelRetry(); state.src = "ready"; render(); flashDownload();
+      }
+      complete({ok:!error});
     }
-    document.addEventListener("visibilitychange", recheck);
-    window.addEventListener("focus", recheck);
-    window.addEventListener("pageshow", recheck);
+    if(!window.fetch){ finish(new Error("Fetch unavailable")); return pending; }
+    // 即使浏览器没有 AbortController，也保证等待会结束，迟到响应不能改写当前状态。
+    timer = window.setTimeout(function(){ if(ctrl) ctrl.abort(); finish(new Error("Release check timed out")); }, REQUEST_TIMEOUT_MS);
+    var url = "https://api.github.com/repos/" + REPO + "/releases?per_page=100&_check=" + Date.now() + "-" + id;
+    try {
+      window.fetch(url, {cache:"no-store", headers:{"Accept":"application/vnd.github+json"}, signal:ctrl ? ctrl.signal : undefined})
+        .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function(list){ finish(null, releaseSnapshot(list)); })
+        .catch(function(error){ finish(error); });
+    }catch(error){ finish(error); }
+    return pending;
+  }
+  function bindRecheck(){
+    $("#refreshBtn").addEventListener("click", function(){ cancelRetry(); loadReleases(); });
+    function recheck(force){
+      if(document.hidden || inFlight || Date.now() - lastAttemptAt < 1000) return;
+      if(force || Date.now() - lastFetchOkAt >= REFOCUS_RECHECK_MS) loadReleases();
+    }
+    document.addEventListener("visibilitychange", function(){ recheck(false); });
+    window.addEventListener("focus", function(){ recheck(false); });
+    window.addEventListener("pageshow", function(event){ recheck(event.persisted === true); });
+    window.addEventListener("online", function(){ if(state.src === "error") recheck(true); });
+    window.setInterval(function(){ recheck(false); }, REFOCUS_RECHECK_MS);
   }
 
-  buildChips();
-  bindSeg();
-  bindCopy();
-  bindTheme();
-  bindRecheck();
-  var cached = readCache();
-  if(cached) applyData(cached, "cache"); else render();
+  buildChips(); bindSeg(); bindCopy(); bindTheme(); bindRecheck();
+  // 不预先渲染 localStorage / 内置版本，检查中的入口始终没有下载地址。
   loadReleases();
 })();
 </script>
