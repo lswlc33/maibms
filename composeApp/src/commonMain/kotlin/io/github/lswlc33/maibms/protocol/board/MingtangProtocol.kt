@@ -4,8 +4,8 @@ import io.github.lswlc33.maibms.data.DeviceCapabilities
 import io.github.lswlc33.maibms.transport.DeviceFamily
 
 /**
- * 明唐 BLE 只读实时页。报文资料来自 esp32BMSGPS 的明唐协议说明，尾字节含义与校验算法未确认。
- * tag 10 固定按参考解码结果的 0.01 V/计数处理，与头文件写的 0.001 V 有冲突，尚未经真机验证。
+ * 明唐 BLE 只读实时页。结构与倍率对照 Motexa 2.9.6beta 原始 DEX，详见通信文档。
+ * tag 10 的 0.01 V/计数与原始解码器一致；尾字节语义未确认，尚未经真机验证。
  */
 class MingtangProtocol : ReadOnlyBoardProtocol {
     override val family = DeviceFamily.Mingtang
@@ -133,6 +133,7 @@ class MingtangProtocol : ReadOnlyBoardProtocol {
         var totalCap: Double? = null
         var remainCap: Double? = null
         var soc: Int? = null
+        var cycles: Int? = null
         val temperatures = arrayOfNulls<Double>(TEMPERATURE_NAMES.size)
         val settings = mutableListOf<BoardSetting>()
         val seen = BooleanArray(TAG_SOC + 1)
@@ -174,7 +175,11 @@ class MingtangProtocol : ReadOnlyBoardProtocol {
                     if (ma !in -MAX_CURRENT_MA..MAX_CURRENT_MA) return null
                     if (tag == 13) chargeMa = ma else dischargeMa = ma
                 }
-                17, 19, 21, 26 -> settings += rawSetting(tag, value, length)
+                17, 19, 21 -> settings += rawSetting(tag, value, length)
+                26 -> {
+                    cycles = u16(value)
+                    settings += rawSetting(tag, value, length)
+                }
                 24 -> balancing = when (u8(value)) {
                     0 -> false
                     1 -> true
@@ -208,9 +213,10 @@ class MingtangProtocol : ReadOnlyBoardProtocol {
             soc = soc,
             totalCapAh = totalCap,
             remainCapAh = remainCap,
+            cycles = cycles,
             balancing = balancing,
             balanceBits = balanceBits,
-            temps = temps.takeIf { it.isNotEmpty() },
+            temps = temps.takeIf { (27..31).any { tag -> seen[tag] } }, // 没有温度标签才保留旧值；明确失效则清空。
             cells = cells?.let { values ->
                 // 串数可补齐尾部缺串，但不能改变按 tag 4 原顺序读到的槽位。
                 List(maxOf(values.size, cellCount ?: 0)) { values.getOrNull(it) }
@@ -227,10 +233,9 @@ class MingtangProtocol : ReadOnlyBoardProtocol {
     private fun liveFieldLengthMatches(tag: Int, length: Int): Boolean? = when (tag) {
         3 -> length == 1 || length == 2
         4 -> length in 2..(caps.maxCells * 2) && length % 2 == 0
-        5, 6, 7, 10, in 27..31 -> length == 2
+        5, 6, 7, 10, 26, in 27..31 -> length == 2
         13, 15, 25, 36, 37 -> length == 4
         17, 19, 21, 24, TAG_SOC -> length == 1
-        26 -> length > 0 // 循环次数的字长未确认，仅展示原始字节。
         else -> null
     }
 
@@ -263,7 +268,7 @@ class MingtangProtocol : ReadOnlyBoardProtocol {
         private const val MAX_CELL_MV = 6000
         private const val MAX_CURRENT_MA = 10_000_000
         private const val MAX_CAPACITY_MAH = 10_000_000
-        private val TEMPERATURE_NAMES = listOf("MOS", "BAT1", "BAT2", "EXT1", "EXT2")
+        private val TEMPERATURE_NAMES = listOf("EXT1", "EXT2", "MOS", "BAT1", "BAT2")
         private val READ = "stateread".encodeToByteArray()
 
         fun readFrame(): ByteArray = READ.copyOf()

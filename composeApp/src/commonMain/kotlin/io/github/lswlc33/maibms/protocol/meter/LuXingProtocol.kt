@@ -60,15 +60,20 @@ class LuXingProtocol : MeterProtocol {
     private fun notificationFrameLength(bytes: ByteArray, size: Int): Int {
         if ((bytes[0].toInt() and 0xFF) != 0x01) return -1
         if (size < 2) return 0
-        // FC03 异常应答固定 5 字节；消费但不产出读数，也不做接收 CRC 校验。
-        if ((bytes[1].toInt() and 0xFF) == 0x83) return 5
-        if ((bytes[1].toInt() and 0xFF) != 0x03) return -1
-        if (size < 3) return 0
-        val len = bytes[2].toInt() and 0xFF
-        return when (len) {
-            178, 108, 90, 96 -> len + 5
-            else -> -1
+        val frameLength = when (bytes[1].toInt() and 0xFF) {
+            0x83 -> 5 // FC03 异常应答：校验后消费，不产出读数。
+            0x03 -> {
+                if (size < 3) return 0
+                when (val len = bytes[2].toInt() and 0xFF) {
+                    178, 108, 90, 96 -> len + 5
+                    else -> return -1
+                }
+            }
+            else -> return -1
         }
+        if (size < frameLength) return frameLength
+        // CRC 含线上小端尾部时余数应为 0；坏候选仅跳过 1 B，避免吞掉后续合法帧。
+        return if (modbusCrc16(bytes.copyOfRange(0, frameLength)) == 0) frameLength else -1
     }
 
     /** EM2APP 每拍发送的 4 条命令（与官方 `sendCommand/sendCommand1/2/3` 逐字节一致） */
@@ -88,7 +93,7 @@ class LuXingProtocol : MeterProtocol {
         if ((bytes[0].toInt() and 0xFF) != 0x01) return null
         if ((bytes[1].toInt() and 0xFF) != 0x03) return null
         val len = bytes[2].toInt() and 0xFF
-        if (bytes.size < 3 + len + 2) return null
+        if (bytes.size != len + 5 || modbusCrc16(bytes) != 0) return null
         return when (len) {
             108 -> decodeRealtime(bytes).also { if (it.totalVoltage != null) receivedVoltage = true } // 0x6C
             90 -> decodeBmsData(bytes).also { receivedBmsData = true } // 0x5A

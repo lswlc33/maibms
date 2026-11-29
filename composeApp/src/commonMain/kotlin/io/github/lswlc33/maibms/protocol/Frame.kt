@@ -162,6 +162,7 @@ class ParsedFrame(
  * 流式解帧器（docs/03 §3.6、15 §15.6）。
  * 规则：数据不足 → break 保留缓冲；CRC 失败/结构非法 → 丢 1 字节滑动重找 7E；
  *       组合帧第二段无 7E 帧头（紧跟上一段之后），AA55 只在末尾出现一次。
+ *       所有段暂存到最终 AA55 通过后一起返回，坏续段不得泄漏前段。
  *
  * **实现是 ByteArray + 读写游标**，不是 `ArrayList<Byte>`：后者每字节要装箱成对象，
  * 且 `removeAt(0)` 要搬动整个列表（一帧 245 字节 ≈ 3 万次元素搬移），而这条路径每拍都在跑、
@@ -179,13 +180,10 @@ class FrameParser {
 
     val buffered: Int get() = tail - head
 
-    /**
-     * 段尾状态：一段解析完（CRC 已过）后，后面要么是 AA55 收尾，要么紧跟无帧头的下一段。
-     * 只看 1 个字节判不出来，所以状态跨 feed 保持。
-     */
-    private var afterSeg = false
+    /** CRC 已通过但尚未收到整条报文尾标的段；不能提前交给业务层。 */
+    private val pending = ArrayList<ParsedFrame>(2)
 
-    /** 喂入新字节，返回本次解析出的段 */
+    /** 喂入新字节，仅返回本次已完整收到最终 AA55 的报文中的各段。 */
     fun feed(bytes: ByteArray, from: Int = 0, to: Int = bytes.size): List<ParsedFrame> {
         val n = to - from
         if (n > 0) {
@@ -196,21 +194,33 @@ class FrameParser {
         val out = ArrayList<ParsedFrame>(2)
         while (buffered > 0) {
             if (u8(0) == 0x7E) {
+                // 仅在段边界重同步；不能扫描尚未收全的数据区并误拆其中的 7E。
+                pending.clear()
                 when (val seg = tryParseAt0()) {
                     null -> break                                  // 数据不足，等待
-                    INVALID -> { drop(1); afterSeg = false }        // 校验失败，滑动重找
-                    else -> { out.add(seg); afterSeg = true }
+                    INVALID -> drop(1)                             // 校验失败，滑动重找
+                    else -> pending.add(seg)
                 }
                 continue
             }
-            if (!afterSeg) { drop(1); continue }                    // 帧外噪声
-            // 段后：先看收尾，再看是否还有下一段
+            if (pending.isEmpty()) { drop(1); continue }            // 帧外噪声
+            // 段后：先看收尾，再看是否还有下一段。
             if (buffered < 2) break                                 // 不足以判断，等待
-            if (u8(0) == 0xAA && u8(1) == 0x55) { drop(2); afterSeg = false; continue }
+            if (u8(0) == 0xAA && u8(1) == 0x55) {
+                drop(2)
+                out.addAll(pending)
+                pending.clear()
+                continue
+            }
+            if (pending.size >= MAX_PENDING_SEGMENTS) {
+                pending.clear()
+                drop(1)
+                continue
+            }
             when (val seg = tryParseSeg2At0()) {
-                null -> break                                       // 可能是段2，数据不足
-                INVALID -> { drop(1); afterSeg = false }
-                else -> out.add(seg)                                // 还有下一段（保持 afterSeg）
+                null -> break                                       // 已知续段，数据不足
+                INVALID -> { drop(1); pending.clear() }              // 整条报文作废
+                else -> pending.add(seg)
             }
         }
         // 全部消费完就把游标归零：一次 MTU 512 的突发不该让缓冲长期停在高水位
@@ -259,9 +269,11 @@ class FrameParser {
 
     /**
      * 组合帧后续段：功能码 regLo regHi len data crcLo crcHi（无帧头/帧尾）。
-     * 功能码不限定——文档里的 0xFE 机型段是其一，真机 0x23 应答后跟的是 0xFF 段。
+     * 当前仅支持有证据的 FE 机型段、FF 结果段；未知无头段使整条待定报文作废。
+     * 此限制不影响带 7E 帧头的独立 FE 帧，也不宣称硬件只允许这两种续段。
      */
     private fun tryParseSeg2At0(): ParsedFrame? {
+        if (u8(0) != 0xFE && u8(0) != 0xFF) return INVALID
         if (buffered < 6) return null
         val len = u8(3)
         val total = 4 + len + 2
@@ -277,6 +289,8 @@ class FrameParser {
     companion object {
         /** 初始容量：一帧 245 字节 + 组合帧第二段，512 足够覆盖绝大多数情形 */
         private const val INITIAL_CAPACITY = 512
+        /** 防止无尾标的 CRC 合法续段无限暂存；这是客户端防护值，不是协议上限。 */
+        private const val MAX_PENDING_SEGMENTS = 16
         private val EMPTY = ByteArray(0)
         private val INVALID = ParsedFrame(-1, -1, -1, EMPTY, false)
     }

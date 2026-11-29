@@ -429,9 +429,9 @@ class MeterProtocolTest {
     }
 
     @Test
-    fun luxing_consumes_ignored_information_and_exceptions_without_crc_rejection() {
+    fun luxing_consumes_valid_information_and_exceptions_without_readings() {
         val info = modbusResp(ByteArray(178))
-        val exception = byteArrayOf(1, 0x83.toByte(), 2, 0, 0)
+        val exception = hexStr("01 83 02 C0 F1")
         assertEquals(183, info.size)
         for (ignored in listOf(info, exception)) {
             for (split in 0..ignored.size) {
@@ -444,13 +444,47 @@ class MeterProtocolTest {
         }
         val frames = luxingReadingFrames()
         val expected = frames.map { LuXingProtocol().onData(it)!! }
-        val badCrcRealtime = frames.first().copyOf().also {
-            it[it.size - 1] = (it.last().toInt() xor 1).toByte()
-        }
         val protocol = LuXingProtocol()
-        assertEquals(expected, protocol.onNotification(info + exception + badCrcRealtime + info + exception + frames[1] + frames[2]))
+        assertEquals(expected, protocol.onNotification(info + exception + joinFrames(frames)))
         assertTrue(protocol.snapshotReady)
-        assertEquals(expected.first(), LuXingProtocol().onData(badCrcRealtime))
+    }
+
+    @Test
+    fun luxing_rejects_corrupt_frames_without_completing_snapshot() {
+        val frames = luxingReadingFrames()
+        val expected = frames.map { LuXingProtocol().onData(it)!! }
+        for (index in frames.indices) {
+            // Independently damage payload, CRC low byte, and CRC high byte.
+            for (offset in listOf(3, frames[index].lastIndex - 1, frames[index].lastIndex)) {
+                val bad = frames[index].copyOf().also { it[offset] = (it[offset].toInt() xor 1).toByte() }
+                val protocol = LuXingProtocol()
+                assertNull(protocol.onData(bad), "frame=$index, corrupt offset=$offset")
+                assertTrue(protocol.onNotification(bad).isEmpty())
+                frames.filterIndexed { other, _ -> other != index }.forEach { protocol.onNotification(it) }
+                assertFalse(protocol.snapshotReady, "A corrupt block must not complete the snapshot")
+                assertEquals(listOf(expected[index]), protocol.onNotification(frames[index]))
+                assertTrue(protocol.snapshotReady)
+            }
+        }
+        val frame = frames.first()
+        assertNull(LuXingProtocol().onData(frame + byteArrayOf(0)), "onData requires exactly one frame")
+    }
+
+    @Test
+    fun luxing_bad_crc_resynchronizes_without_losing_following_frames() {
+        val frames = luxingReadingFrames()
+        val expected = frames.map { LuXingProtocol().onData(it)!! }
+        // A false long-frame or exception header overlaps the next valid frame.
+        for (prefix in listOf(hexStr("01 03 B2"), hexStr("01 83 02"))) {
+            val stream = prefix + joinFrames(frames)
+            for (split in 0..stream.size) {
+                val protocol = LuXingProtocol()
+                val actual = protocol.onNotification(stream.copyOfRange(0, split)) +
+                    protocol.onNotification(stream.copyOfRange(split, stream.size))
+                assertEquals(expected, actual, "split=$split, prefix size=${prefix.size}")
+                assertTrue(protocol.snapshotReady)
+            }
+        }
     }
 
     @Test

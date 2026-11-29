@@ -79,7 +79,7 @@ data class DeviceCapabilities(
             multiTemp = false, capacity = false, stateOfHealth = false,
         )
 
-        val Mingtang = Jbd.copy(maxCells = 32, mos = false, protectAlarm = false, cycleCount = false)
+        val Mingtang = Jbd.copy(maxCells = 32, mos = false, protectAlarm = false, cycleCount = true)
 
         /** 仅识别/广播读数，未确认的蓝牙协议不提供控制或参数入口。 */
         val DiscoveryOnly = DeviceCapabilities(

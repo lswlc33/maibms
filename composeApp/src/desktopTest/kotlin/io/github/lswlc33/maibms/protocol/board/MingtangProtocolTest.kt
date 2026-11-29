@@ -60,7 +60,7 @@ class MingtangProtocolTest {
 
         val withTemp = p.onNotification(live(voltage, soc, tlv(29, "0929")), 10).single()
         assertEquals(0, withTemp.soc)
-        assertEquals(listOf("BAT2" to 23.45), withTemp.temps)
+        assertEquals(listOf("MOS" to 23.45), withTemp.temps)
         assertNull(withTemp.current)
         assertNull(withTemp.cells)
         assertNull(withTemp.settings)
@@ -69,6 +69,32 @@ class MingtangProtocolTest {
         val onlyCharge = p.onNotification(live(voltage, soc, tlv(13, "0000007B")), 20).single()
         assertNull(onlyCharge.current)
         assertNull(onlyCharge.power)
+    }
+
+    @Test fun unavailableTemperaturesClearOnlyWhenTemperatureTagsAreReported() {
+        val names = listOf("EXT1", "EXT2", "MOS", "BAT1", "BAT2")
+        for ((index, name) in names.withIndex()) for (sentinel in listOf("955C", "7530")) {
+            val p = MingtangProtocol()
+            fun sample(raw: String) = live(
+                tlv(10, "051E"), tlv(38, "37"), tlv(4, "0CE4"), tlv(27 + index, raw),
+            )
+            assertEquals(listOf(name to 23.45), p.onNotification(sample("0929"), 0).single().temps)
+            assertNull(p.onNotification(valid, 10).single().temps, "未提供温度标签时仍是增量缺失")
+            assertEquals(emptyList(), p.onNotification(sample(sentinel), 20).single().temps,
+                "明确无效的 $name 探头必须清除旧温度：$sentinel")
+            assertEquals(listOf(name to 0.0), p.onNotification(sample("0000"), 30).single().temps)
+        }
+    }
+
+    @Test fun mixedTemperatureValidityDropsUnavailableSensorsButKeepsValidZero() {
+        val p = MingtangProtocol()
+        val prefix = tlv(10, "051E") + tlv(38, "37") + tlv(4, "0CE4")
+        assertEquals(listOf("EXT1" to 23.45, "EXT2" to 23.45), p.onNotification(live(
+            prefix, tlv(27, "0929"), tlv(28, "0929"),
+        ), 0).single().temps)
+        assertEquals(listOf("EXT2" to 0.0), p.onNotification(live(
+            prefix, tlv(27, "955C"), tlv(28, "0000"), tlv(31, "7530"),
+        ), 10).single().temps)
     }
 
     @Test fun signedValuesUnitsCellSlotsAndUninterpretedSettings() {
@@ -81,7 +107,7 @@ class MingtangProtocolTest {
             tlv(36, "00018894"), tlv(37, "00000000"),
             tlv(31, "0929"), tlv(27, "FB2E"), tlv(28, "955C"), tlv(30, "7530"),
             tlv(24, "00"), tlv(25, "80000004"),
-            tlv(17, "80"), tlv(19, "00"), tlv(21, "A5"), tlv(26, "010203"), tlv(170, "01"),
+            tlv(17, "80"), tlv(19, "00"), tlv(21, "A5"), tlv(26, "0102"), tlv(170, "01"),
         ), 0).single()
         assertEquals(13.1, r.totalVoltage)
         // 项目统一约定：充电为正、放电为负（tag13 充电 -1.25A、tag15 放电 2.5A）。
@@ -90,15 +116,15 @@ class MingtangProtocolTest {
         assertEquals(100.5, r.totalCapAh)
         assertEquals(0.0, r.remainCapAh)
         assertEquals(listOf(3.301, null, 3.302, null, null), r.cells)
-        assertEquals(listOf("MOS" to -12.34, "EXT2" to 23.45), r.temps)
+        assertEquals(listOf("EXT1" to -12.34, "BAT2" to 23.45), r.temps)
         assertEquals(false, r.balancing)
         assertEquals(0x8000_0004L, r.balanceBits)
         assertEquals(mapOf("protocol" to "MINGTANG-TLV", "cellCount" to "5"), r.identity)
         assertEquals(mapOf(
             "mingtang.cellCount" to "5", "mingtang.raw.17" to "0x80", "mingtang.raw.19" to "0x00",
-            "mingtang.raw.21" to "0xA5", "mingtang.raw.26" to "0x010203",
+            "mingtang.raw.21" to "0xA5", "mingtang.raw.26" to "0x0102",
         ), r.settings!!.associate { it.key to it.value })
-        assertNull(r.cycles)
+        assertEquals(258, r.cycles)
         assertNull(r.chMos)
         assertNull(r.disMos)
         assertNull(r.protectPairs)
@@ -109,6 +135,27 @@ class MingtangProtocolTest {
         ), 10).single()
         assertEquals(3.75, charging.current)
         assertEquals("2", charging.identity["cellCount"])
+    }
+
+    @Test fun cyclesUseUnsignedBigEndianAndRequireExactlyTwoBytes() {
+        val prefix = tlv(10, "051E") + tlv(38, "37") + tlv(4, "0CE4")
+        // Motexa 原始字段表：tag 26、宽度 2、无符号、除数 1、单位“次”。
+        for ((raw, expected) in listOf("0000" to 0, "0001" to 1, "0102" to 258, "8000" to 32768, "FFFF" to 65535)) {
+            val p = MingtangProtocol()
+            assertEquals(expected, p.onNotification(live(prefix, tlv(26, raw)), 0).single().cycles)
+            assertNull(p.onNotification(valid, 10).single().cycles, "缺失循环字段不能伪造为零")
+        }
+        val invalid = listOf("", "01", "010203", "01020304").map { live(prefix, tlv(26, it)) } +
+            listOf(live(prefix, tlv(26, "0001"), tlv(26, "0002")))
+        for (frame in invalid) {
+            val p = MingtangProtocol()
+            assertTrue(p.onNotification(frame, 0).isEmpty(), "错误长度或重复循环字段须拒收")
+            assertFalse(p.snapshotReady)
+            assertNotNull(p.error)
+            assertEquals(55, p.onNotification(valid, 10).single().soc)
+        }
+        // 循环次数不是确认实时测量的依据，仍须额外的有效电流、容量、探头或单体。
+        assertTrue(MingtangProtocol().onNotification(live(tlv(10, "051E"), tlv(38, "37"), tlv(26, "0001")), 0).isEmpty())
     }
 
     @Test fun oversizedNotificationsAndBadHeadersRecover() {

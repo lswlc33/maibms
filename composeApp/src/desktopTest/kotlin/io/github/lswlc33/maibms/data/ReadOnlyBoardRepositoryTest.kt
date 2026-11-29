@@ -6,6 +6,7 @@ import io.github.lswlc33.maibms.protocol.FrameParser
 import io.github.lswlc33.maibms.protocol.Proto
 import io.github.lswlc33.maibms.protocol.board.BoardReading
 import io.github.lswlc33.maibms.protocol.board.BoardSetting
+import io.github.lswlc33.maibms.protocol.board.MingtangProtocol
 import io.github.lswlc33.maibms.protocol.board.isSafeBoardRead
 import io.github.lswlc33.maibms.transport.BmsTransport
 import io.github.lswlc33.maibms.transport.DeviceFamily
@@ -333,6 +334,41 @@ class ReadOnlyBoardRepositoryTest {
         assertTrue(status.hasReading("current"))
         assertTrue(status.hasReading("soc"))
         assertFalse(status.hasReading("capacity"), "未收到容量时不能用默认 0 冒充读数")
+    }
+
+    @Test
+    fun mingtangCyclesReachDisplayedStatusAndKeepValidZero() = withIsolatedState {
+        val protocol = MingtangProtocol()
+        assertTrue(protocol.caps.cycleCount)
+        fun sample(raw: String) = hexStr("E1 11 00 A6 00 19 00 0A 02 05 1E 00 26 01 37 00 04 02 0C E4 00 1A 02 " + raw.chunked(2).joinToString(" ") + " A5")
+        for ((index, pair) in listOf("FFFF" to 65535, "0000" to 0).withIndex()) {
+            MockBms.applyBoardReading(protocol.onNotification(sample(pair.first), index * 10L).single())
+            assertEquals(pair.second, MockBms.status.value.cycles)
+            assertTrue(MockBms.status.value.hasReading("cycles"))
+        }
+        val missing = protocol.onNotification(hexStr("E1 11 00 A6 00 14 00 0A 02 05 1E 00 26 01 37 00 04 02 0C E4 A5"), 20).single()
+        assertNull(missing.cycles)
+        MockBms.applyBoardReading(missing)
+        assertEquals(0, MockBms.status.value.cycles)
+    }
+
+    @Test
+    fun mingtangUnavailableProbeClearsPreviouslyDisplayedTemperature() = withIsolatedState {
+        // 合成 E1 页：同一 MOS 探头有效、标签缺失、两种无效哨兵以及有效零度。
+        fun sample(raw: String) = hexStr("E1 11 00 A6 00 19 00 0A 02 05 1E 00 26 01 37 00 04 02 0C E4 00 1D 02 " + raw.chunked(2).joinToString(" ") + " A5")
+        for (sentinel in listOf("955C", "7530")) {
+            val protocol = MingtangProtocol()
+            MockBms.applyBoardReading(protocol.onNotification(sample("0929"), 0).single())
+            assertEquals(listOf("MOS" to 23.45), MockBms.status.value.temps)
+            val missing = protocol.onNotification(hexStr("E1 11 00 A6 00 14 00 0A 02 05 1E 00 26 01 37 00 04 02 0C E4 A5"), 10).single()
+            assertNull(missing.temps)
+            MockBms.applyBoardReading(missing)
+            assertEquals(listOf("MOS" to 23.45), MockBms.status.value.temps)
+            MockBms.applyBoardReading(protocol.onNotification(sample(sentinel), 20).single())
+            assertTrue(MockBms.status.value.temps.isEmpty(), "失效探头不能继续显示上一帧温度")
+            MockBms.applyBoardReading(protocol.onNotification(sample("0000"), 30).single())
+            assertEquals(listOf("MOS" to 0.0), MockBms.status.value.temps)
+        }
     }
 
     @Test
