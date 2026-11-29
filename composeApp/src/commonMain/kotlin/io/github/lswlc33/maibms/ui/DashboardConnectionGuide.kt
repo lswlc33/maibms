@@ -37,7 +37,6 @@ internal fun DashboardConnectionGuide(
     reconnecting: Boolean,
     manuallyDisconnected: Boolean,
     deviceName: String,
-    connectHint: String?,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -98,7 +97,7 @@ internal fun DashboardConnectionGuide(
                     CouiText(it, fontSize = 12.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 CouiText(
-                    connectHint?.takeIf { it.isNotBlank() } ?: when {
+                    when {
                         reconnecting -> "请保持蓝牙开启，让设备靠近手机"
                         manuallyDisconnected -> "自动重连已暂停，可从右上角选择设备"
                         else -> "保持设备上电，从右上角「＋」扫描添加"

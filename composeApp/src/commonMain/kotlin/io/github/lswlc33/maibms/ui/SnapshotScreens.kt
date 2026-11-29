@@ -6,10 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.maibms.data.AppStore
 import io.github.lswlc33.maibms.data.Bms
-import io.github.lswlc33.maibms.data.BmsRepository
 import io.github.lswlc33.maibms.data.BmsSnapshot
 import io.github.lswlc33.maibms.data.fmt
 import io.github.suqi8.coui.kmp.basic.BasicComponent
@@ -21,7 +21,6 @@ import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.basic.Text as CouiText
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -60,18 +59,11 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
     ) { page ->
-        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-        val pagePadding = page.contentPadding
         Column(
             Modifier.fillMaxSize()
                 .couiPageScroll(page)
                 .verticalScroll(rememberScrollState())
-                .padding(
-                    start = pagePadding.calculateLeftPadding(layoutDirection) + 12.dp,
-                    top = pagePadding.calculateTopPadding(),
-                    end = pagePadding.calculateRightPadding(layoutDirection) + 12.dp,
-                    bottom = pagePadding.calculateBottomPadding(),
-                ),
+                .padding(page.contentPadding),
         ) {
                 SnapshotGroup(title = "自动记录", tail = if (snapEnabled) "开" else "关") {
                     item(key = "snapshot-auto-record") {
@@ -87,7 +79,7 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
                     }
                 }
                 Column(
-                    Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp),
+                    Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     InfoBanner(
@@ -129,7 +121,8 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
                 if (snapshots.isNotEmpty()) {
                     SnapshotGroup {
                         item(key = "snapshot-clear-all") {
-                            ArrowPreference(
+                            BasicComponent(
+                                modifier = Modifier.testTag("snapshot-clear-all"),
                                 title = "清空全部快照",
                                 summary = "删除后不可恢复",
                                 onClick = { pendingClear = true },
@@ -137,7 +130,9 @@ fun SnapshotScreen(onBack: () -> Unit, onPreviewed: () -> Unit) {
                         }
                     }
                 }
-                note?.let { InfoBanner(it, kind = "info") }
+                note?.let {
+                    Box(Modifier.padding(horizontal = 16.dp)) { InfoBanner(it, kind = "info") }
+                }
             }
         }
     pendingDelete?.let { s ->
@@ -179,7 +174,6 @@ private fun SnapshotGroup(
         if (title != null) {
             PreferenceCategory(
                 title = title,
-                insideMargin = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
                 endWidget = tail?.let { value ->
                     {
                         CouiText(
@@ -191,7 +185,7 @@ private fun SnapshotGroup(
                 },
             )
         }
-        Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup(content = content)
         }
     }
@@ -202,11 +196,13 @@ private fun SnapshotGroup(
 private fun SnapshotRow(snapshot: BmsSnapshot, onOpen: () -> Unit, onDelete: () -> Unit) {
     val st = snapshot.status
     BasicComponent(
+        modifier = Modifier.testTag("snapshot-row-${snapshot.id}"),
         title = snapshot.deviceName.ifBlank { "未命名设备" },
         summary = "${snapshot.timeLabel} · SOC ${st.soc}% · ${"%.1f".fmt(st.totalVoltage)}V",
         onClick = onOpen,
         endActions = {
             CouiTextButton(
+                modifier = Modifier.testTag("snapshot-delete-${snapshot.id}"),
                 text = "删除",
                 onClick = onDelete,
                 colors = CouiButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.error),
@@ -224,11 +220,33 @@ private fun ConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AppBottomSheet(show = true, title = title, summary = body, onDismissRequest = onDismiss) {
-        DialogButtonBar(
-            negative = null,
-            positive = DialogButtonBarAction("取消", onClick = onDismiss),
-            neutral = DialogButtonBarAction(confirmText, onClick = onConfirm),
-        )
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun confirm() {
+        if (busy) return
+        busy = true
+        try {
+            onConfirm()
+        } catch (e: Exception) {
+            error = "删除失败 · 请重试"
+        } finally {
+            busy = false
+        }
+    }
+
+    AppModalDialog(
+        title = title,
+        summary = body,
+        onDismiss = { if (!busy) onDismiss() },
+        actions = {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("取消", enabled = !busy, onClick = onDismiss),
+                positive = null,
+                neutral = DialogButtonBarAction(confirmText, enabled = !busy, onClick = ::confirm),
+            )
+        },
+    ) {
+        error?.let { CouiText(it, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.error) }
     }
 }

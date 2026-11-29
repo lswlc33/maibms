@@ -47,14 +47,17 @@ fun exitCluster() {
 }
 
 /**
- * 当前窗口该不该显示仪表视图；[width] / [height] 传 `BoxWithConstraints` 的 maxWidth / maxHeight。
+ * 当前视口该不该显示仪表视图；[width] / [height] 传 `BoxWithConstraints` 的 maxWidth / maxHeight。
+ * 只有完整窗口可在转窄时复位退出状态；被限宽的页面内容传 [isWindowViewport] = false。
  *
  * 判据 = 手动强制 ∨（明显宽 ∧ 未按过退出）。手动强制优先：正方形屏/竖屏平板上用户主动要表盘时也显示。
  */
 @Composable
-fun useClusterLayout(width: Dp, height: Dp): Boolean {
+fun useClusterLayout(width: Dp, height: Dp, isWindowViewport: Boolean = true): Boolean {
     val wide = ClusterMath.isWideViewport(width.value, height.value)
     // 窗口不再宽 → 复位"退出"表态：转回竖屏再横过来，自动进入照旧生效
-    LaunchedEffect(wide) { if (!wide) clusterSuppressed.value = false }
+    LaunchedEffect(wide, isWindowViewport) {
+        if (isWindowViewport && !wide) clusterSuppressed.value = false
+    }
     return clusterForced.value || (wide && !clusterSuppressed.value)
 }

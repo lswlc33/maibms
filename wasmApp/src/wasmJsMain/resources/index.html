@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" data-wasm-state="loading">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark"><title>麻衣 BMS · Compose/Wasm 验证</title>
+<link rel="icon" href="data:,">
+<style>
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif;color-scheme:light dark;--host-bg:#f5f7f6;--host-fg:#202824;--host-border:#d5ddd8}*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden}body{display:flex;flex-direction:column;background:var(--host-bg);color:var(--host-fg)}header{flex:none;padding:10px 16px;border-bottom:1px solid var(--host-border);display:flex;gap:8px 18px;align-items:center;flex-wrap:wrap}h1{font-size:16px;margin:0}p{font-size:12px;margin:0;line-height:1.5}.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}label,button,select{font:inherit;font-size:13px}button,select{padding:6px 10px;border:1px solid var(--host-border);border-radius:8px;background:transparent;color:inherit}button:enabled{cursor:pointer}button:disabled{opacity:.55}#host-status{flex-basis:100%;font-size:12px;min-height:18px;overflow-wrap:anywhere}#compose-root{flex:1;min-height:0;width:100%;position:relative;overflow:hidden}#loading{position:absolute;inset:0;display:grid;place-content:center;padding:20px;text-align:center;pointer-events:none}[data-wasm-state=ready] #loading{display:none}[data-wasm-state=error] #loading{color:#b43232}@media(prefers-color-scheme:dark){:root{--host-bg:#171c19;--host-fg:#edf3ef;--host-border:#3e4942}}@media(max-width:520px){header{padding:8px 12px;gap:6px}h1{font-size:14px}.controls{gap:6px}button,select{font-size:12px;padding:5px 7px}.explanation{display:none}}
+</style>
+</head>
+<body>
+<header aria-label="Wasm validation controls">
+ <h1>Compose/Wasm · 共享 COUI 界面</h1>
+ <p class="explanation">离线样例 / Offline preview · 保留原 DOM 网页 · 不连接或写入保护板</p>
+ <div class="controls"><label for="preset">样例 / Preset</label><select id="preset">
+ <option value="ant">蚂蚁 · 72117 · 67%</option><option value="yanyang">彦阳 · 7240 · 72%</option><option value="jbd">嘉佰达 · 6040 · 78%</option><option value="jikong">极空 · 6020 · 68%</option><option value="yadi">亚迪</option><option value="xingheng">星恒星蓝 · 仅识别</option><option value="mingtang">明唐</option><option value="zhiba">智霸锂电 · 仅识别</option><option value="shanchong">闪充智行 · 仅识别</option><option value="xiaoha">小哈 · 广播 SOC</option><option value="lanbao">蓝宝</option><option value="luxing">陆行 · 6045 · 85%</option>
+ </select><button id="ble-probe" disabled>蓝牙选择器 / BLE chooser</button></div>
+ <output id="host-status" role="status" aria-live="polite">正在加载 Wasm；首次加载需要下载运行时 / Loading Wasm runtime…</output>
+</header>
+<main id="compose-root" aria-label="Shared Compose application"><div id="loading">正在初始化共享界面 / Initializing shared UI…</div></main>
+<script>
+(()=>{
+ const status=document.getElementById('host-status'),probe=document.getElementById('ble-probe'),select=document.getElementById('preset');
+ const state=globalThis.maibmsWasmDiagnostics={renderer:'Compose/Wasm',offline:true,gattConnected:false,route:null,errors:[],secure:globalThis.isSecureContext,bluetoothApi:!!navigator.bluetooth,bleProbe:'idle'};
+ globalThis.maibmsWasmStatus=text=>{status.textContent=String(text);};
+ globalThis.maibmsWasmRoute=route=>{state.route=route;document.documentElement.dataset.wasmState='ready';status.textContent='共享界面已就绪 · 离线样例，不连接设备 / Shared UI ready · offline preview';};
+ const failure=message=>{state.errors.push(String(message));document.documentElement.dataset.wasmState='error';status.textContent='加载失败 / Load failed: '+String(message);document.getElementById('loading').textContent=status.textContent;};
+ addEventListener('error',e=>{if(e.error)failure(e.error.message||e.message);});addEventListener('unhandledrejection',e=>failure(e.reason?.message||e.reason));
+ const requested=new URLSearchParams(location.search).get('preset');if([...select.options].some(x=>x.value===requested))select.value=requested;
+ select.addEventListener('change',()=>{const url=new URL(location.href);url.searchParams.set('preset',select.value);location.assign(url);});
+ if(state.secure&&state.bluetoothApi){probe.disabled=false;probe.title='仅打开系统选择器；不调用 gatt.connect / chooser only; no GATT connection';}
+ else probe.title=state.secure?'当前浏览器不提供 Web Bluetooth / Web Bluetooth unavailable':'需要 HTTPS 或 localhost / HTTPS or localhost required';
+ probe.addEventListener('click',async()=>{if(probe.disabled)return;probe.disabled=true;state.bleProbe='requesting';try{const device=await navigator.bluetooth.requestDevice({acceptAllDevices:true});state.bleProbe='selected';globalThis.maibmsWasmStatus('已选择 '+(device.name||'未命名设备')+'；未连接 GATT / Selected; GATT not connected');}catch(e){state.bleProbe=e.name==='NotFoundError'?'cancelled':'error';globalThis.maibmsWasmStatus(state.bleProbe==='cancelled'?'已取消选择 / Chooser cancelled':'选择失败 / Chooser failed: '+e.message);}finally{probe.disabled=false;}});
+})();
+</script>
+<script src="maibms-wasm-preview.js" defer></script>
+</body></html>

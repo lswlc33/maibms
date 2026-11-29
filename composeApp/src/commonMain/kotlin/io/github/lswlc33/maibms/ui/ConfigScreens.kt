@@ -2,8 +2,6 @@ package io.github.lswlc33.maibms.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.*
@@ -13,7 +11,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
@@ -38,10 +37,11 @@ import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
-import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupArrow
 import io.github.suqi8.coui.kmp.basic.Text as CouiText
-import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -129,7 +129,7 @@ fun ConfigHomeScreen(
 ) {
     // 这三页只用到权限等级：收整份 status 会让上百行参数/控制项每拍重组一次（见 MockBms.permissionLevel）
     val permissionLevel by MockBms.permissionLevel.collectAsState(initial = MockBms.status.value.permissionLevel)
-    val usingReal by MockBms.usingRealBle.collectAsState()
+    val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
     val live by MockBms.liveParams.collectAsState()
     val reading by MockBms.paramsReading.collectAsState()
     val fromCache by MockBms.paramsFromCache.collectAsState()
@@ -137,8 +137,9 @@ fun ConfigHomeScreen(
     val connected = link == io.github.lswlc33.maibms.transport.LinkState.Connected
     ScreenScaffold(
         title = "配置",
-        // 读回进度放副标题，不再用常驻横幅占一整行（缓存态注明来源）
+        // 摘要标明数据来源；连接与读取状态由顶部提示承载。
         subtitle = when {
+            previewing -> "保护板参数 · 快照预览（只读）"
             live.isEmpty() -> "保护板参数 · 连接后读取"
             fromCache -> "保护板参数 · 缓存 ${live.size} 项（上次成功连接）"
             else -> "保护板参数 · 已读回 ${live.size} 项"
@@ -146,29 +147,34 @@ fun ConfigHomeScreen(
         bottomPadding = bottomPadding,
         // 状态与等级合为单个同字号入口，点击后校验权限。
         trailing = { ConfigWriteAccessTrailing(permissionLevel, WriteAccess.of(permissionLevel, connected), onOpenPerm) },
+        topNotice = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UnconfirmedWriteBanner()
+                when {
+                    previewing -> InfoBanner("快照预览 · 参数仅供查看，连接设备后才能修改", kind = "info")
+                    // 未连接但有缓存：配置项不是实时数据，显示上次成功连接的设置项（只读），横幅说清来源
+                    !connected && fromCache && live.isNotEmpty() ->
+                        InfoBanner("未连接保护板 · 以下为「${MockBms.deviceLabel}」上次成功连接的配置缓存（只读）", kind = "info", action = "连接设备", onAction = onConnect)
+                    !connected -> InfoBanner("未连接保护板 · 连接后可读取和修改参数", kind = "warn", action = "连接设备", onAction = onConnect)
+                    reading -> InfoBanner("正在读取参数区…", kind = "info")
+                    live.isEmpty() -> InfoBanner(
+                        if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL)
+                            "当前权限不足：读参数区需 ${Perm.READ_PARAM_MIN_LEVEL} 级及以上"
+                        else "未读到参数：设备尚未返回数据，请稍后重试或检查连接",
+                        kind = "warn", action = if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL) "去校验" else null,
+                        onAction = onOpenPerm,
+                    )
+                }
+                // 只读时把「为什么改不了」讲清楚，并给一条去校验的直达路
+                if (connected && !previewing && !Perm.canWrite(permissionLevel)) {
+                    InfoBanner(
+                        "当前 ${permissionLevel} 级只读：参数只能查看，写入需 ${Perm.WRITE_MIN_LEVEL} 级及以上",
+                        kind = "warn", action = "去校验", onAction = onOpenPerm,
+                    )
+                }
+            }
+        },
     ) {
-        UnconfirmedWriteBanner()
-        when {
-            // 未连接但有缓存：配置项不是实时数据，显示上次成功连接的设置项（只读），横幅说清来源
-            !connected && fromCache && live.isNotEmpty() ->
-                InfoBanner("未连接保护板 · 以下为「${MockBms.deviceLabel}」上次成功连接的配置缓存（只读）", kind = "info", action = "连接设备", onAction = onConnect)
-            !connected -> InfoBanner("未连接保护板 · 连接后可读取和修改参数", kind = "warn", action = "连接设备", onAction = onConnect)
-            reading -> InfoBanner("正在读取参数区…", kind = "info")
-            live.isEmpty() -> InfoBanner(
-                if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL)
-                    "当前权限不足：读参数区需 ${Perm.READ_PARAM_MIN_LEVEL} 级及以上"
-                else "未读到参数：设备尚未返回数据，请稍后重试或检查连接",
-                kind = "warn", action = if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL) "去校验" else null,
-                onAction = onOpenPerm,
-            )
-        }
-        // 只读时把「为什么改不了」讲清楚，并给一条去校验的直达路
-        if (connected && !Perm.canWrite(permissionLevel)) {
-            InfoBanner(
-                "当前 ${permissionLevel} 级只读：参数只能查看，写入需 ${Perm.WRITE_MIN_LEVEL} 级及以上",
-                kind = "warn", action = "去校验", onAction = onOpenPerm,
-            )
-        }
         ConfigCouiSection("控制与工具") {
             configArrow(key = "tools-mos", title = "MOS 开关 / 强制充电", onClick = onOpenTools)
             configArrow(key = "tools-chemistry", title = "化学体系预设", onClick = onOpenTools)
@@ -209,6 +215,8 @@ fun ParamGroupScreen(
     val live by MockBms.liveParams.collectAsState()
     val reading by MockBms.paramsReading.collectAsState()
     val usingReal by MockBms.usingRealBle.collectAsState()
+    val fromCache by MockBms.paramsFromCache.collectAsState()
+    val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
     // 这三页只用到权限等级：收整份 status 会让上百行参数/控制项每拍重组一次（见 MockBms.permissionLevel）
     val permissionLevel by MockBms.permissionLevel.collectAsState(initial = MockBms.status.value.permissionLevel)
     val link by io.github.lswlc33.maibms.data.Bms.repository.linkState.collectAsState()
@@ -238,12 +246,26 @@ fun ParamGroupScreen(
         subtitle = "${defs.size} 项参数 · 点击条目查看或编辑",
         onBack = onBack,
         trailing = { ConfigWriteAccessTrailing(permissionLevel, access, onOpenPerm) },
+        topNotice = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UnconfirmedWriteBanner()
+                when {
+                    previewing -> InfoBanner("快照预览 · 参数仅供查看，连接设备后才能修改", kind = "info")
+                    !connected && fromCache && live.isNotEmpty() ->
+                        InfoBanner("未连接保护板 · 以下为「${MockBms.deviceLabel}」上次成功连接的配置缓存（只读）", kind = "info", action = "连接设备", onAction = onConnect)
+                    !connected -> InfoBanner("未连接保护板 · 当前参数仅供查看（无数据则为 --）", kind = "warn", action = "连接设备", onAction = onConnect)
+                    reading -> InfoBanner("读取中…", kind = "info")
+                    usingReal && live.isEmpty() -> InfoBanner(
+                        if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL)
+                            "保护参数区未读到数据：读参数需 ${Perm.READ_PARAM_MIN_LEVEL} 级及以上权限"
+                        else "保护参数区尚未返回数据，请稍后重试或检查设备连接",
+                        kind = "warn", action = if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL) "去校验" else null,
+                        onAction = onOpenPerm,
+                    )
+                }
+            }
+        },
     ) {
-        UnconfirmedWriteBanner()
-        if (reading) InfoBanner("读取中…", kind = "info")
-        else if (!connected) {
-            InfoBanner("未连接保护板，当前显示的是本机缓存（无数据则为 --）", kind = "warn", action = "连接设备", onAction = onConnect)
-        }
         ConfigCouiSection {
             defs.forEach { d ->
                 item(key = d.addr) {
@@ -277,17 +299,9 @@ fun ParamGroupScreen(
             InfoBanner(head + (writeDetail?.let { "（$it）" } ?: ""), kind = if (ok) "info" else "err")
         }
         if (busy) InfoBanner("正在提交修改，请等待设备确认…", kind = "info")
-        // 未连接是链路问题，不应被 DENIED 分支说成权限不足。
-        if (!connected) return@ScreenScaffold
-        if (usingReal && live.isEmpty() && !reading && connected) {
-            InfoBanner(
-                if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL)
-                    "保护参数区未读到数据：读参数需 ${Perm.READ_PARAM_MIN_LEVEL} 级及以上权限"
-                else "保护参数区尚未返回数据，请稍后重试或检查设备连接",
-                kind = "warn", action = if (permissionLevel < Perm.READ_PARAM_MIN_LEVEL) "去校验" else null,
-                onAction = onOpenPerm,
-            )
-        } else when (access) {
+        // 未连接与未读回状态由顶部提示说明，不在列表尾部重复权限原因。
+        if (!connected || (usingReal && live.isEmpty() && !reading)) return@ScreenScaffold
+        when (access) {
             WriteAccess.EDIT ->
                 InfoBanner("点条目修改，设备确认完整后自动保存", kind = "info", action = if (busy || unsaved != null) null else "保存修改", onAction = { if (!busy && unsaved == null) onSave() })
             WriteAccess.READ_ONLY -> InfoBanner(
@@ -324,6 +338,7 @@ fun ControlToolsScreen(
     val hasData by remember { MockBms.status.map { it.hasData }.distinctUntilChanged() }
         .collectAsState(initial = MockBms.status.value.hasData)
     val toggleEnabled = canWrite && hasData && !busy
+    val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
     // 只读时点了开关/命令不是静默无反应，而是当场说明原因
     var deniedNote by remember { mutableStateOf<String?>(null) }
 
@@ -337,7 +352,8 @@ fun ControlToolsScreen(
             else -> null
         }
         if (reason != null) {
-            deniedNote = "${ControlCmd.name(cmd)}：$reason"
+            // 离线原因由顶部常驻提示承载，不另存一条重复提示。
+            deniedNote = if (connected) "${ControlCmd.name(cmd)}：$reason" else null
             false
         } else {
             deniedNote = null
@@ -351,20 +367,25 @@ fun ControlToolsScreen(
         subtitle = "全部命令执行前需确认 · 高危项需输入确认",
         onBack = onBack,
         trailing = { ConfigWriteAccessTrailing(permissionLevel, access, onOpenPerm) },
+        topNotice = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                UnconfirmedWriteBanner()
+                if (previewing) {
+                    InfoBanner("快照预览 · 控制命令需要先连接设备", kind = "info")
+                } else if (!connected) {
+                    InfoBanner("未连接保护板 · 控制命令需要先连上设备", kind = "warn", action = "连接设备", onAction = onConnect)
+                } else if (!canWrite) {
+                    InfoBanner(
+                        "当前 ${permissionLevel} 级只读 · 控制命令需 ${Perm.WRITE_MIN_LEVEL} 级及以上权限",
+                        kind = "warn", action = "去校验", onAction = onOpenPerm,
+                    )
+                }
+                if (busy) InfoBanner("正在提交修改，请等待设备确认…", kind = "info")
+                else if (connected && !previewing && !hasData) InfoBanner("尚未收到实时数据 · 开关状态未知，暂不可切换", kind = "info")
+                if (connected && !previewing) deniedNote?.let { InfoBanner(it, kind = "warn") }
+            }
+        },
     ) {
-        UnconfirmedWriteBanner()
-        // 只说「为什么现在点了会失败」的一次性原因；等级本身右上角数字标识里常显
-        if (!connected) {
-            InfoBanner("未连接保护板 · 控制命令需要先连上设备", kind = "warn", action = "连接设备", onAction = onConnect)
-        } else if (!canWrite) {
-            InfoBanner(
-                "当前 ${permissionLevel} 级只读 · 控制命令需 ${Perm.WRITE_MIN_LEVEL} 级及以上权限",
-                kind = "warn", action = "去校验", onAction = onOpenPerm,
-            )
-        }
-        if (busy) InfoBanner("正在提交修改，请等待设备确认…", kind = "info")
-        else if (connected && !hasData) InfoBanner("尚未收到实时数据 · 开关状态未知，暂不可切换", kind = "info")
-        deniedNote?.let { InfoBanner(it, kind = "warn") }
         ConfigCouiSection("开关控制", tail = "设备回执确认") {
             // 开关做小了，整行也做成可点，触摸目标才够（点哪都能切）。
             // 只读时不能只翻本地开关：设备没收到命令，界面却变了（实时帧下一拍会把它拨回来）
@@ -512,107 +533,103 @@ fun ParamEditDialog(
     val changed = parsed.rawValue != null && parsed.rawValue != currentRaw?.toInt()
     val canSubmit = !preview && !busy && !submitted && changed && error == null
 
-    val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
-    AppBottomSheet(
-        show = true, onDismissRequest = onDismiss,
-        backgroundModifier = blur?.backgroundModifier ?: Modifier,
-        backgroundColor = blur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                    .padding(18.dp)
-            ) {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    CouiText(item.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-                    CouiText("当前值 $currentValue ${item.unit}", fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 8.dp))
-                    if (!preview && denial == null) {
-                        if (dict != null) {
-                            CouiText("选择取值", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary,
-                                modifier = Modifier.padding(top = 10.dp))
-                            dict.forEach { (code, text) ->
-                                RadioButtonPreference(
-                                    title = text,
-                                    selected = pickedRaw == code,
-                                    enabled = !busy && !submitted,
-                                    onClick = { pickedRaw = code },
-                                )
+    AppModalDialog(
+        onDismiss = onDismiss,
+        title = item.name,
+        summary = "当前值 $currentValue ${item.unit}",
+        actions = {
+            DialogButtonBar(
+                modifier = Modifier.testTag("parameter-actions"),
+                negative = DialogButtonBarAction(
+                    text = if (preview || denial != null) "关闭" else "取消",
+                    onClick = onDismiss,
+                ),
+                positive = when {
+                    preview && onOpenPerm != null && def?.readOnly != true && connected -> DialogButtonBarAction(
+                        text = "去校验",
+                        recommended = true,
+                        onClick = { onDismiss(); onOpenPerm() },
+                    )
+                    !preview && denial == null -> DialogButtonBarAction(
+                        text = "保存修改",
+                        enabled = canSubmit,
+                        recommended = true,
+                        onClick = {
+                            if (canSubmit) parsed.rawValue?.let { raw ->
+                                submitted = true
+                                onWrite(raw)
+                                onDismiss()
                             }
-                            if (currentRaw != null && currentRaw !in dict) CouiText("当前设备值不在已知枚举内，请选择已知取值",
-                                fontSize = 10.sp, color = COUITheme.colorScheme.error)
-                        } else {
-                            CouiTextField(value = input, onValueChange = { input = it },
-                                enabled = !busy && !submitted,
-                                label = "新值（${item.unit.ifBlank { "原始值" }}）", singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                isError = parsed.error != null,
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                        }
-                    }
-                    ExpandableGroupHeader(
-                        title = "高级信息",
-                        expanded = advancedInfo,
-                        onExpandedChange = { advancedInfo = it },
+                        },
                     )
-                    ExpandableGroupContent(expanded = advancedInfo) {
-                        CouiText(
-                            if (def == null) "诊断地址 ${item.addr}"
-                            else "诊断范围 ${ParamTable.rangeText(def)} · 地址 ${item.addr} · 倍率 ${def.scale}",
-                            fontSize = 10.sp,
-                            color = COUITheme.colorScheme.labelSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                        if (dict != null) {
-                            CouiText(
-                                "枚举映射：" + dict.entries.joinToString(" · ") { (code, text) -> "$text = 0x%X".fmt(code) },
-                                fontSize = 10.sp,
-                                color = COUITheme.colorScheme.labelSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
-                    if (error != null) CouiText(error, fontSize = 11.sp, color = COUITheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 6.dp))
-                    else if (!preview && parsed.actualValue != null) CouiText("实际写入 ${parsed.actualValue} ${item.unit}",
-                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary,
-                        modifier = Modifier.padding(top = 6.dp))
-                    if (busy || submitted) CouiText("正在提交修改，请等待设备确认…", fontSize = 11.sp,
-                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 6.dp))
-                }
-                Row(Modifier.fillMaxWidth().testTag("parameter-actions").padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
-                    if (preview && onOpenPerm != null && def?.readOnly != true && connected) {
-                        CouiTextButton(
-                            text = "去校验",
-                            onClick = { onDismiss(); onOpenPerm() },
-                            colors = CouiButtonDefaults.textButtonColorsBorderless(),
-                        )
-                    }
-                    CouiTextButton(
-                        text = if (preview || denial != null) "关闭" else "取消",
-                        onClick = onDismiss,
-                        colors = CouiButtonDefaults.textButtonColorsBorderless(),
+                    else -> null
+                },
+            )
+        },
+    ) {
+        // The dialog owns the horizontal inset; keep only the native row vertical spacing.
+        val rowInsets = PaddingValues(
+            top = BasicComponentDefaults.InsideMargin.calculateTopPadding(),
+            bottom = BasicComponentDefaults.InsideMargin.calculateBottomPadding(),
+        )
+        if (!preview && denial == null) {
+            if (dict != null) {
+                CouiText("选择取值", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary)
+                dict.forEach { (code, text) ->
+                    RadioButtonPreference(
+                        title = text,
+                        selected = pickedRaw == code,
+                        enabled = !busy && !submitted,
+                        onClick = { pickedRaw = code },
+                        insideMargin = rowInsets,
                     )
-                    if (!preview && denial == null) {
-                        CouiButton(
-                            modifier = Modifier.testTag("parameter-save").semantics {
-                                if (!canSubmit) disabled()
-                            },
-                            enabled = canSubmit,
-                            colors = CouiButtonDefaults.buttonColorsPrimary(),
-                            onClick = {
-                                if (canSubmit) parsed.rawValue?.let { raw ->
-                                    submitted = true
-                                    onWrite(raw)
-                                    onDismiss()
-                                }
-                            },
-                        ) { CouiText("保存修改") }
-                    }
                 }
+                if (currentRaw != null && currentRaw !in dict) CouiText("当前设备值不在已知枚举内，请选择已知取值",
+                    fontSize = 10.sp, color = COUITheme.colorScheme.error)
+            } else {
+                CouiTextField(value = input, onValueChange = { input = it },
+                    enabled = !busy && !submitted,
+                    label = "新值（${item.unit.ifBlank { "原始值" }}）", singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = parsed.error != null,
+                    modifier = Modifier.fillMaxWidth())
             }
         }
+        BasicComponent(
+            title = "高级信息",
+            insideMargin = rowInsets,
+            modifier = Modifier.semantics {
+                if (advancedInfo) collapse { advancedInfo = false; true }
+                else expand { advancedInfo = true; true }
+            },
+            onClick = { advancedInfo = !advancedInfo },
+            endActions = { ExpandableGroupArrow(expanded = advancedInfo) },
+        )
+        ExpandableGroupContent(expanded = advancedInfo) {
+            CouiText(
+                if (def == null) "诊断地址 ${item.addr}"
+                else "诊断范围 ${ParamTable.rangeText(def)} · 地址 ${item.addr} · 倍率 ${def.scale}",
+                fontSize = 10.sp,
+                color = COUITheme.colorScheme.labelSecondary,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            if (dict != null) {
+                CouiText(
+                    "枚举映射：" + dict.entries.joinToString(" · ") { (code, text) -> "$text = 0x%X".fmt(code) },
+                    fontSize = 10.sp,
+                    color = COUITheme.colorScheme.labelSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        if (error != null) CouiText(error, fontSize = 11.sp, color = COUITheme.colorScheme.error,
+            modifier = Modifier.padding(top = 6.dp))
+        else if (!preview && parsed.actualValue != null) CouiText("实际写入 ${parsed.actualValue} ${item.unit}",
+            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary,
+            modifier = Modifier.padding(top = 6.dp))
+        if (busy || submitted) CouiText("正在提交修改，请等待设备确认…", fontSize = 11.sp,
+            color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 6.dp))
     }
 }

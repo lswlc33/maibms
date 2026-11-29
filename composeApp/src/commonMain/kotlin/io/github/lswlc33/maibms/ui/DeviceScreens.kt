@@ -1,13 +1,13 @@
 package io.github.lswlc33.maibms.ui
 
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
-import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
@@ -16,12 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.lswlc33.maibms.data.AppStore
 import io.github.lswlc33.maibms.data.Bms
 import io.github.lswlc33.maibms.data.DeviceProfile
@@ -38,7 +34,6 @@ private fun DeviceCouiSection(title: String, tail: String, content: CardListGrou
     Column(Modifier.fillMaxWidth()) {
         PreferenceCategory(
             title = title,
-            insideMargin = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
             endWidget = {
                 CouiText(
                     text = tail,
@@ -47,7 +42,7 @@ private fun DeviceCouiSection(title: String, tail: String, content: CardListGrou
                 )
             },
         )
-        Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup(content = content)
         }
     }
@@ -80,16 +75,9 @@ fun DeviceScreen(onBack: () -> Unit) {
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
     ) { page ->
-        val layoutDirection = LocalLayoutDirection.current
-        val pagePadding = page.contentPadding
         Column(
             Modifier.fillMaxSize().couiPageScroll(page).verticalScroll(rememberScrollState())
-                .padding(
-                    start = pagePadding.calculateLeftPadding(layoutDirection) + 12.dp,
-                    end = pagePadding.calculateRightPadding(layoutDirection) + 12.dp,
-                    top = pagePadding.calculateTopPadding(),
-                    bottom = pagePadding.calculateBottomPadding(),
-                ),
+                .padding(page.contentPadding),
         ) {
             DeviceCouiSection("自动重连", tail = "启动时回连") {
             // 默认 = 上次连接；也可以从历史列表里指定固定目标
@@ -128,7 +116,7 @@ fun DeviceScreen(onBack: () -> Unit) {
                 }
             }
         }
-            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 InfoBanner(
                     "删除设备会连同其密码与数据快照一并清除；自动重连目标被删后回退为上次连接",
                     kind = "warn", action = "了解", rememberKey = "device-delete-warning",
@@ -200,73 +188,78 @@ private fun DeviceDetailDialog(
     var busy by remember(profile.address) { mutableStateOf(false) }
     var error by remember(profile.address) { mutableStateOf<String?>(null) }
 
-    // 一次只显示一个 Dialog，键盘与返回键不会落到下面的详情窗口。
+    fun saveAlias() {
+        if (busy) return
+        busy = true
+        try {
+            DeviceProfiles.rename(profile.address, alias)
+            onChanged()
+            // 保持详情打开，新档案立即更新标题与摘要。
+        } catch (e: Exception) {
+            error = "保存备注失败 · 请重试"
+        } finally {
+            busy = false
+        }
+    }
+
+    // 一次只显示一个弹层，键盘与返回键不会落到下面的详情面板。
     if (editingLevel == null) {
-        BoundedSettingsDialog(onDismiss = { if (!busy) onDismiss() }) {
-            val displayName = profile.displayName.takeUnless { it.equals(profile.address, ignoreCase = true) } ?: "未命名设备"
-            CouiText(displayName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
-                color = COUITheme.colorScheme.labelPrimary)
-            CouiText("${profile.address} · ${formatShortDateTime(profile.lastConnectedAt)}",
-                fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 3.dp))
-            CouiTextField(
-                value = alias,
-                onValueChange = { alias = it.take(20); error = null },
-                label = "备注名（留空 = 用蓝牙名）",
-                singleLine = true, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            )
-            if (profile.family.usesAntProtocol) {
-                Column(Modifier.padding(top = 10.dp)) {
-                    CouiText("密码库 · 已记住 ${profile.passwords.size} 级", fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        color = COUITheme.colorScheme.labelPrimary)
-                    listOf(1, 2, 3, 4, 5, 9).forEach { lv ->
-                        key(lv) {
-                            val saved = profile.passwords[lv]
-                            ArrowPreference(
-                                title = if (lv == 9) "9 级厂家" else "$lv 级",
-                                summary = if (saved != null) "••••••••" else "未设置",
-                                enabled = !busy,
-                                onClick = { editingLevel = lv },
+        val displayName = profile.displayName.takeUnless { it.equals(profile.address, ignoreCase = true) } ?: "未命名设备"
+        AppBottomSheet(
+            show = true,
+            showInMaxHeight = true,
+            title = displayName,
+            summary = "${profile.address} · ${formatShortDateTime(profile.lastConnectedAt)}",
+            onDismissRequest = { if (!busy) onDismiss() },
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .verticalScroll(rememberScrollState()).testTag("device-detail-content"),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 12.dp, bottom = 16.dp)) {
+                        CouiTextField(
+                            value = alias,
+                            onValueChange = { alias = it.take(20); error = null },
+                            label = "备注名（留空 = 用蓝牙名）",
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().testTag("device-alias-input"),
+                        )
+                        error?.let {
+                            CouiText(
+                                it,
+                                style = COUITheme.textStyles.bodyS,
+                                color = COUITheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 8.dp),
                             )
                         }
                     }
-                }
-            }
-            val errorColor = COUITheme.colorScheme.error
-            error?.let { CouiText(it, fontSize = 11.sp, color = errorColor) }
-            CouiTextButton(
-                text = "删除设备",
-                enabled = !busy,
-                colors = ButtonDefaults.textButtonColorsBorderless(textColor = errorColor),
-                onClick = onDeleteRequest,
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
-                CouiTextButton(
-                    text = "关闭",
-                    enabled = !busy,
-                    colors = ButtonDefaults.textButtonColorsBorderless(),
-                    onClick = onDismiss,
-                )
-                CouiTextButton(
-                    text = "保存备注",
-                    enabled = !busy,
-                    colors = ButtonDefaults.textButtonColorsBorderless(),
-                    textStyle = TextStyle(fontWeight = FontWeight.Bold),
-                    onClick = {
-                        if (busy) return@CouiTextButton
-                        busy = true
-                        try {
-                            DeviceProfiles.rename(profile.address, alias)
-                            onChanged()
-                            // 保持详情打开，新档案立即更新标题与摘要。
-                        } catch (e: Exception) {
-                            error = "保存备注失败 · 请重试"
-                        } finally {
-                            busy = false
+                    if (profile.family.usesAntProtocol) {
+                        DeviceCouiSection("密码库", tail = "已记住 ${profile.passwords.size} 级") {
+                            listOf(1, 2, 3, 4, 5, 9).forEach { lv ->
+                                item(key = "password-$lv") {
+                                    val saved = profile.passwords[lv]
+                                    ArrowPreference(
+                                        title = if (lv == 9) "9 级厂家" else "$lv 级",
+                                        summary = if (saved != null) "••••••••" else "未设置",
+                                        enabled = !busy,
+                                        onClick = { editingLevel = lv },
+                                    )
+                                }
+                            }
                         }
-                    },
-                )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().testTag("device-detail-actions")) {
+                    DialogButtonBar(
+                        negative = DialogButtonBarAction("关闭", enabled = !busy, onClick = onDismiss),
+                        positive = DialogButtonBarAction(
+                            "保存备注", enabled = !busy, recommended = true, onClick = ::saveAlias,
+                        ),
+                        neutral = DialogButtonBarAction("删除设备", enabled = !busy, onClick = onDeleteRequest),
+                    )
+                }
             }
         }
     }
@@ -277,41 +270,36 @@ private fun DeviceDetailDialog(
     }
 }
 
-/** 删除确认也使用有限、可滚动的视口。 */
+/** 短确认使用原生对话框，危险操作保留防重复提交与失败反馈。 */
 @Composable
 private fun ConfirmDialog(title: String, body: String, confirmText: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    BoundedSettingsDialog(onDismiss = { if (!busy) onDismiss() }) {
-        CouiText(title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-        CouiText(body, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.padding(top = 8.dp))
-        val errorColor = COUITheme.colorScheme.error
-        error?.let { CouiText(it, fontSize = 11.sp, color = errorColor) }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.End) {
-            CouiTextButton(
-                text = "取消",
-                enabled = !busy,
-                colors = ButtonDefaults.textButtonColorsBorderless(),
-                onClick = onDismiss,
-            )
-            CouiTextButton(
-                text = confirmText,
-                enabled = !busy,
-                colors = ButtonDefaults.textButtonColorsBorderless(textColor = errorColor),
-                textStyle = TextStyle(fontWeight = FontWeight.Bold),
-                onClick = {
-                    if (busy) return@CouiTextButton
-                    busy = true
-                    try {
-                        onConfirm()
-                    } catch (e: Exception) {
-                        error = "删除失败 · 请重试"
-                    } finally {
-                        busy = false
-                    }
-                },
-            )
+
+    fun confirm() {
+        if (busy) return
+        busy = true
+        try {
+            onConfirm()
+        } catch (e: Exception) {
+            error = "删除失败 · 请重试"
+        } finally {
+            busy = false
         }
+    }
+
+    AppModalDialog(
+        title = title,
+        summary = body,
+        onDismiss = { if (!busy) onDismiss() },
+        actions = {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("取消", enabled = !busy, onClick = onDismiss),
+                positive = null,
+                neutral = DialogButtonBarAction(confirmText, enabled = !busy, onClick = ::confirm),
+            )
+        },
+    ) {
+        error?.let { CouiText(it, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.error) }
     }
 }

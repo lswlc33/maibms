@@ -63,7 +63,8 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import io.github.suqi8.coui.kmp.basic.Surface
-import io.github.suqi8.coui.kmp.basic.HorizontalDivider
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
 
 /* ---------- 简易导航：三底栏 + push 栈 ---------- */
 
@@ -254,7 +255,7 @@ fun App(
                     else -> currentTab.value = Route.Dashboard
                 }
             }
-            // 滚动内容末尾预留浮动底栏与系统手势区；根容器保持铺满，避免重复压缩造成大块留白。
+            // 系统导航安全区由页面 viewport 预留；这里只补悬浮栏本体与外距。
             val navBarPad = if (isTabRoot && !onCluster) BottomNavHeight + 16.dp else 20.dp
             // 非表盘态给内容限宽并居中：平板/横屏手机上不再把手机布局拉成"宽扁脸"
             // （卡片铺满 900dp 时标签与取值被推到屏幕两端、单行卡片拉满全宽）。表盘态铺满整屏
@@ -446,10 +447,9 @@ private fun androidx.compose.runtime.snapshots.SnapshotStateList<Route>.pop() {
     if (isNotEmpty()) removeAt(lastIndex)
 }
 
-/** 给 COUI 悬浮栏本体、垂直外边距和系统导航条留空间。 */
+/** COUI 悬浮栏本体和垂直外距；系统导航 inset 由 CouiPageScaffold 的 viewport 统一预留。 */
 val BottomNavHeight: Dp
-    @Composable get() = FloatingNavigationBarDefaults.Height + FloatingNavigationBarDefaults.VerticalOutSidePadding * 2 +
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    get() = FloatingNavigationBarDefaults.Height + FloatingNavigationBarDefaults.VerticalOutSidePadding * 2
 
 /**
  * 非表盘态的内容最大宽度：手机列布局是按 ~400dp 宽设计的，平板/横屏手机上铺满整屏会被拉扁。
@@ -501,6 +501,7 @@ fun ScreenScaffold(
     contentSpacing: Dp = 16.dp,
     /** 顶栏右侧插槽（权限等级标识等） */
     trailing: @Composable (() -> Unit)? = null,
+    topNotice: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scrollState = rememberScrollState()
@@ -510,6 +511,7 @@ fun ScreenScaffold(
         onBack = onBack,
         wide = isWideWindow(),
         actions = { trailing?.invoke() },
+        topNotice = topNotice,
     ) { page ->
         Column(
             Modifier.fillMaxSize().couiPageScroll(page).verticalScroll(scrollState)
@@ -529,30 +531,7 @@ internal fun AppDialog(
     actions: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
-    AppBottomSheet(
-        show = true,
-        onDismissRequest = onDismiss,
-        backgroundModifier = blur?.backgroundModifier ?: Modifier,
-        backgroundColor = blur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
-        materialStroke = blur != null,
-        content = {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                        .padding(horizontal = 18.dp),
-                ) {
-                    // 键盘弹出时只压缩正文的滚动区，底部操作栏优先占位。
-                    Column(
-                        Modifier.fillMaxWidth().weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()).padding(top = 18.dp, bottom = 6.dp),
-                        content = content,
-                    )
-                    actions()
-                }
-            }
-        },
-    )
+    AppModalDialog(onDismiss = onDismiss, actions = actions, content = content)
 }
 
 @Composable
@@ -569,8 +548,15 @@ fun ControlConfirmDialog(cmd: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Un
     val modifying by MockBms.modifying.collectAsState()
     val allowed = link == io.github.lswlc33.maibms.transport.LinkState.Connected &&
             io.github.lswlc33.maibms.protocol.Perm.canWrite(level) && !modifying
-    AppDialog(
+    AppModalDialog(
         onDismiss = onDismiss,
+        title = name + "？",
+        summary = when {
+            link != io.github.lswlc33.maibms.transport.LinkState.Connected -> "设备未连接，请连接后再操作。"
+            modifying -> "正在保存修改，请等待设备确认。"
+            !io.github.lswlc33.maibms.protocol.Perm.canWrite(level) -> "当前权限不足，请先校验密码。"
+            else -> "确认后向设备发送控制命令，请阅读下方提示。"
+        },
         actions = {
             DialogButtonBar(
                 negative = DialogButtonBarAction("取消", onClick = onDismiss),
@@ -588,18 +574,7 @@ fun ControlConfirmDialog(cmd: Int, onDismiss: () -> Unit, onConfirm: (Int) -> Un
             )
         },
     ) {
-        CouiText(name + "？", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
-            color = if (dangerous) BmsColors.BadRed else COUITheme.colorScheme.labelPrimary)
-        CouiText(
-            when {
-                link != io.github.lswlc33.maibms.transport.LinkState.Connected -> "设备未连接，请连接后再操作。"
-                modifying -> "正在保存修改，请等待设备确认。"
-                !io.github.lswlc33.maibms.protocol.Perm.canWrite(level) -> "当前权限不足，请先校验密码。"
-                else -> "确认后向设备发送控制命令，请阅读下方提示。"
-            },
-            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
-        )
+
         warning?.let {
             Box(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -664,17 +639,12 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
         }
     }
 
-    AppDialog(
-        onDismiss = onDismiss,
-        actions = {
-            DialogButtonBar(
-                negative = null,
-                positive = DialogButtonBarAction("关闭", onClick = onDismiss),
-            )
-        },
-    ) {
-        CouiText("切换权限等级", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
-            color = COUITheme.colorScheme.labelPrimary)
+    AppBottomSheet(show = true, title = "切换权限等级", showInMaxHeight = true, onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
         CouiText("当前 $level 级 · 设备 ${MockBms.deviceLabel}", fontSize = 11.sp,
             color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 4.dp))
         if (editingLevel == 9) {
@@ -692,8 +662,10 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
         pwError?.let { CouiText(it, color = COUITheme.colorScheme.error, fontSize = 11.sp) }
-        passwords.forEach { pw ->
-            key("perm-${pw.level}") {
+        Card {
+            CardListGroup {
+            passwords.forEach { pw ->
+                item(key = "perm-${pw.level}") {
                 RadioButtonPreference(
                     title = if (pw.level == 9) "9 级厂家" else "${pw.level} 级",
                     summary = if (plain.containsKey(pw.level)) "已记住" else "未设置",
@@ -710,8 +682,10 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
                         }
                     },
                 )
-            }
+                }
             if (editingLevel == pw.level) {
+                item(key = "perm-input-${pw.level}") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 CouiTextField(
                     value = input, onValueChange = { input = it; pwError = null },
                     label = if (pw.level == 9) "点分十进制（12 段）" else "输入 ${pw.level} 级密码",
@@ -729,7 +703,16 @@ fun PermLevelsDialog(onDismiss: () -> Unit) {
                     ) { CouiText(if (busy) "校验中" else "校验") }
                 }
             }
-            HorizontalDivider(color = COUITheme.colorScheme.divider)
+                    }
+                }
+            }
+            }
+        }
+            }
+            DialogButtonBar(
+                negative = null,
+                positive = DialogButtonBarAction("关闭", onClick = onDismiss),
+            )
         }
     }
 }

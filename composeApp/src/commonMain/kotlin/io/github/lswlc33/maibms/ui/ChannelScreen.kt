@@ -109,6 +109,11 @@ fun ChannelScreen(onBack: () -> Unit) {
         onBack = onBack,
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
+        topNotice = {
+            hint?.let { message ->
+                InfoBanner(message, kind = if (message.contains("无应答") || message.contains("失败") || message.contains("试过")) "warn" else "info")
+            }
+        },
     ) { page ->
         val layoutDirection = LocalLayoutDirection.current
         val pagePadding = page.contentPadding
@@ -133,12 +138,6 @@ fun ChannelScreen(onBack: () -> Unit) {
                             item { BasicComponent(title = "记住的选择", summary = channel.label) }
                         }
                     }
-                }
-            }
-            val h = hint
-            if (h != null) {
-                Column(Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
-                    InfoBanner(h, kind = if (h.contains("无应答") || h.contains("失败") || h.contains("试过")) "warn" else "info")
                 }
             }
             channels.forEach { ch ->

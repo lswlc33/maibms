@@ -4,6 +4,9 @@
 //      SHOT_UI_SCALE=1.3 -> 按「界面大小」档位渲染（文件名带 -s130 后缀），用来复核四档排版
 //      SHOT_REVIEW=1 -> 单独的 34 张滚动/弹层审阅集，输出 build/shots/review/run-*；不改变标准/合成集
 //      SHOT_REVIEW=1 SHOT_SCENES=review-settings-about-light -> 仅复核指定审阅场景
+//      SHOT_POPUPS=1 -> 35 张原生弹窗/长列表专项（七类 × 五档），输出 build/shots/popups/run-*
+//      SHOT_POPUPS=1 SHOT_SCENES=popup-device-detail-s130 -> 仅复核指定专项场景
+//      Desktop 系统/IME Insets 为 0；专项仅断言当前离屏视口，不代表 Android 手势区/键盘已验收。
 // 默认用样例数据；SHOT_SEED=0 渲染无真实 BLE 的离线状态，输出到 build/shots/offline/run-*。
 // 按 docs/05 的布局拼一帧协议合法的 20S 三元锂实时数据（数值取自真机实测），
 // 走 FrameParser → RealtimeDecoder → MockBms 这条与真机完全相同的解码/回填路径。
@@ -23,6 +26,7 @@ import io.github.lswlc33.maibms.data.AppStore
 import io.github.lswlc33.maibms.data.Bms
 import io.github.lswlc33.maibms.data.BmsLog
 import io.github.lswlc33.maibms.data.DeviceCapabilities
+import io.github.lswlc33.maibms.data.DeviceProfile
 import io.github.lswlc33.maibms.data.DeviceProfiles
 import io.github.lswlc33.maibms.data.SnapshotCodec
 import io.github.lswlc33.maibms.data.UiPreview
@@ -342,6 +346,7 @@ private class Shot(
     val seedData: Boolean? = null,
     val repairCheck: RealDeviceRepairKind? = null,
     val previewKey: String? = null,
+    val popupCheck: PopupCheck? = null,
 )
 
 private enum class Fixture { SavedSnapshot, ReadOnlyBoard, ParamEditChanged }
@@ -367,6 +372,58 @@ private val reviewShots = listOf(false, true).flatMap { dark ->
         Shot("review-channels-advanced-$theme", dark, Route.Channels, review = Review.ChannelAdvanced),
     ) + io.github.lswlc33.maibms.protocol.ParamTable.groups.indices.map { index ->
         Shot("review-param-group-${index + 1}-tail-$theme", dark, Route.ParamGroup(index), review = Review.ParamTail)
+    }
+}
+
+/** 只通过真实页面入口打开弹层，不点击保存、连接或最终删除确认。 */
+private enum class PopupCheck(val slug: String, val route: Route) {
+    DeviceDetail("device-detail", Route.Devices),
+    DeviceDelete("device-delete", Route.Devices),
+    SnapshotsTail("snapshots-tail", Route.Snapshots),
+    SnapshotDelete("snapshot-delete", Route.Snapshots),
+    SnapshotsClear("snapshots-clear", Route.Snapshots),
+    PasswordInput("password-input", Route.Devices),
+    Scan("scan", Route.Dashboard),
+}
+
+private val popupShots = REAL_DEVICE_REPAIR_SCALES.flatMap { scale ->
+    PopupCheck.values().map { kind ->
+        Shot("popup-" + kind.slug + "-s" + (scale * 100f).roundToInt(), dark = false,
+            route = kind.route, uiScale = scale, seedData = false, popupCheck = kind)
+    }
+}
+
+private const val QA_POPUP_ADDRESS = "AA:BB:CC:00:11:22"
+// 名称/备注取自 ConnectNameBackfillTest 与 DeviceProfilesTest，组合成长名称以复核换行。
+private const val QA_POPUP_NAME = "QA 长设备名 · ANT@BACKFILL-TEST · 阳台电池"
+private val QA_POPUP_SNAPSHOT_IDS = (0 until 20).map { 1_800_000_100_000L + it }
+
+private fun installPopupFixture(kind: PopupCheck) {
+    check(DeviceProfiles.find(QA_POPUP_ADDRESS) == null) { "Popup QA profile already exists" }
+    check(AppStore.snapshotIds().isEmpty()) { "Popup QA requires an empty in-memory snapshot store" }
+    DeviceProfiles.upsert(DeviceProfile(address = QA_POPUP_ADDRESS, name = QA_POPUP_NAME,
+        lastConnectedAt = QA_POPUP_SNAPSHOT_IDS.last(), family = DeviceFamily.Ant))
+    if (kind.route == Route.Snapshots) {
+        QA_POPUP_SNAPSHOT_IDS.forEachIndexed { index, id ->
+            val snapshot = UiPreview.snapshot().copy(id = id, deviceAddress = QA_POPUP_ADDRESS,
+                deviceName = QA_POPUP_NAME + " · " + (index + 1),
+                timeLabel = "11-29 10:" + index.toString().padStart(2, '0'))
+            AppStore.saveSnapshotJson(id, SnapshotCodec.encode(snapshot))
+            check(AppStore.loadSnapshotJson(id)?.let { SnapshotCodec.decode(it) } == snapshot) {
+                "Popup QA snapshot failed its codec round trip: " + id
+            }
+        }
+        check(AppStore.snapshotIds() == QA_POPUP_SNAPSHOT_IDS.reversed() && AppStore.loadSnapshots().size == 20) {
+            "Popup QA must contain exactly 20 ordered, decodable snapshots"
+        }
+    }
+}
+
+private fun removePopupFixture() {
+    QA_POPUP_SNAPSHOT_IDS.forEach { AppStore.deleteSnapshot(it) }
+    DeviceProfiles.remove(QA_POPUP_ADDRESS)
+    check(DeviceProfiles.find(QA_POPUP_ADDRESS) == null && AppStore.snapshotIds().none { it in QA_POPUP_SNAPSHOT_IDS }) {
+        "Popup QA fixtures leaked into the next scene"
     }
 }
 
@@ -445,6 +502,7 @@ private val shots = listOf(
     Shot("15-dialog-perm", dark = true, dialog = { DialogKind.PermLevels }),
     Shot("17-config-light", dark = false, route = Route.Config),
     Shot("18-settings-light", dark = false, route = Route.Settings),
+    Shot("settings-device-info-disconnected", dark = false, route = Route.Settings, seedData = false),
     Shot("19-channels", dark = true, route = Route.Channels),
     Shot("20-channels-light", dark = false, route = Route.Channels),
     // 设备日志页（0x13 / 0x15）：事件列表 + 保护动作计数
@@ -456,7 +514,17 @@ private val shots = listOf(
     Shot("26-snapshots-dark", dark = true, route = Route.Snapshots),
     Shot("27-readonly-board", dark = false, route = Route.ReadOnlyBoardSettings),
     Shot("28-readonly-board-dark", dark = true, route = Route.ReadOnlyBoardSettings),
-) + parameterGroupShots
+) + parameterGroupShots + listOf(.7f, .85f, 1f, 1.15f, 1.3f).map { scale ->
+    Shot("notice-settings-s${(scale * 100).toInt()}", dark = false, route = Route.Settings, seedData = false, uiScale = scale)
+} + listOf(
+    Shot("notice-config", dark = false, route = Route.Config, seedData = false, uiScale = .85f),
+    Shot("notice-config-dark-largest", dark = true, route = Route.Config, seedData = false, uiScale = 1.3f),
+    Shot("notice-params", dark = false, route = Route.ParamGroup(0), seedData = false, uiScale = .85f),
+    Shot("notice-tools", dark = false, route = Route.ControlTools, seedData = false, uiScale = .85f),
+    Shot("notice-password", dark = false, route = Route.Password, seedData = false, uiScale = .85f),
+    Shot("notice-eventlog", dark = false, route = Route.EventLogs, seedData = false, uiScale = .85f),
+    Shot("notice-readonly", dark = false, route = Route.ReadOnlyBoardSettings, seedData = false, uiScale = .85f),
+)
 
 private val fixtureShots = listOf(
     Shot("qa-synthetic-snapshot-light", dark = false, route = Route.Snapshots, fixture = Fixture.SavedSnapshot),
@@ -530,6 +598,7 @@ private suspend fun resetScene(transport: ShotTransport) {
 
 private suspend fun shoot(shot: Shot, outDir: File, transport: ShotTransport) {
     resetScene(transport)
+    var popupFixtureInstalled = false
     try {
         shot.uiScale?.let { io.github.lswlc33.maibms.ui.setUiScale(it) }
         if ((shot.seedData ?: (withData && shot.fixture == null)) || shot.fixture == Fixture.ParamEditChanged) {
@@ -539,11 +608,13 @@ private suspend fun shoot(shot: Shot, outDir: File, transport: ShotTransport) {
         seedGaugePrefs()
         shot.prelude()
         if (shot.fixture == Fixture.ReadOnlyBoard) installFixture(Fixture.ReadOnlyBoard)
+        shot.popupCheck?.let { installPopupFixture(it); popupFixtureInstalled = true }
         if (shot.repairCheck == RealDeviceRepairKind.PreviewStrip) Bms.repository.enterPreview(UiPreview.snapshot())
         shot.previewKey?.let { key -> Bms.repository.enterPreview(UiPreview.presets.first { it.key == key }.snapshot()) }
         renderShot(shot, outDir)
     } finally {
         if (shot.fixture == Fixture.SavedSnapshot) AppStore.deleteSnapshot(QA_SNAPSHOT_ID)
+        if (popupFixtureInstalled) removePopupFixture()
         resetScene(transport)
     }
 }
@@ -575,10 +646,32 @@ private suspend fun renderShot(shot: Shot, outDir: File) {
             node.config.getOrNull(SemanticsProperties.Text)?.any { text in it.text } == true
         }
         fun saveButtonDisabled(): Boolean {
-            val button = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-save" }
+            val actions = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-actions" }
+            val label = actions.descendants().firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "保存修改" } == true
+            } ?: error("Parameter save label is missing from the native action bar")
+            // COUI DialogButtonBarAction 没有 modifier；文本节点未必承载 Disabled，向上取最近按钮语义。
+            val button = generateSequence(label) { it.parent }.firstOrNull {
+                SemanticsActions.OnClick in it.config || SemanticsProperties.Disabled in it.config
+            } ?: error("Parameter save button semantics are missing")
             return SemanticsProperties.Disabled in button.config
         }
         settle()
+        if (shot.name == "settings-device-info-disconnected" || shot.name.startsWith("notice-")) {
+            val notice = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "page-top-notice" }
+                ?: error("Fixed top notice host is missing")
+            val viewport = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "page-scroll-viewport" }
+                ?: error("Separate page scroll viewport is missing")
+            check(notice.size.height > 0 && notice.boundsInWindow.top >= 0 &&
+                notice.boundsInWindow.bottom <= viewport.boundsInWindow.top + 1f) {
+                "Connection notice must be above the scroll viewport: notice=${notice.boundsInWindow} viewport=${viewport.boundsInWindow}"
+            }
+            check(notice.id !in viewport.descendants().map { it.id }.toSet()) { "Connection notice was inserted into scroll content" }
+            val scrollNodes = viewport.descendants().filter { SemanticsProperties.VerticalScrollAxisRange in it.config }.toList()
+            check(scrollNodes.isNotEmpty()) { "Original page scroll container is missing" }
+            check(scrollNodes.all { it.config[SemanticsProperties.VerticalScrollAxisRange].value() <= 1f }) { "Page opened partway down after top-notice insertion" }
+            println("fixed-connection-notice: ${shot.name} notice=${notice.boundsInWindow} viewport=${viewport.boundsInWindow} scrollAtTop=true")
+        }
         when (shot.fixture) {
             Fixture.SavedSnapshot -> {
                 check(!hasText("QA 合成快照")) { "写入前已有合成快照" }
@@ -601,6 +694,10 @@ private suspend fun renderShot(shot: Shot, outDir: File) {
         // The native panel springs into position; capture its resting geometry, not the entrance.
         if (nodes().any { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-actions" }) {
             settle(48)
+            check(nodes().any { it.config.getOrNull(SemanticsProperties.TestTag) == "app-modal-dialog" } &&
+                nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == "app-bottom-sheet" }) {
+                "Parameter editor must use a native dialog rather than a sheet"
+            }
             val actions = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "parameter-actions" }
             val bottom = actions.positionInWindow.y + actions.size.height
             check(actions.size.height > 0 && actions.positionInWindow.y >= 0f && bottom <= sceneHeightPx() + 1f &&
@@ -820,6 +917,226 @@ private suspend fun renderShot(shot: Shot, outDir: File) {
                 }
             }
         }
+        shot.popupCheck?.let { kind ->
+            val profilesBefore = DeviceProfiles.all()
+            val snapshotsBefore = AppStore.loadSnapshots()
+            val paramsBefore = MockBms.liveParams.value
+            val passwordsBefore = MockBms.plainPasswords.value
+            val dp = DENSITY * (shot.uiScale ?: 1f)
+            fun taggedOrNull(tag: String) = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            fun tagged(tag: String) = taggedOrNull(tag) ?: error("Missing popup tag: " + tag)
+            fun ancestors(node: SemanticsNode) = generateSequence(node.parent) { it.parent }
+            fun matches(node: SemanticsNode, text: String, exact: Boolean = false) =
+                node.config.getOrNull(SemanticsProperties.Text)?.any { if (exact) it.text == text else text in it.text } == true ||
+                    node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { if (exact) it == text else text in it } == true
+            fun viewport(node: SemanticsNode): Rect {
+                val overlay = taggedOrNull("app-modal-dialog") ?: taggedOrNull("app-bottom-sheet")
+                val underPageBar = overlay == null && ancestors(node).any { SemanticsActions.ScrollBy in it.config }
+                var area = Rect(0f, if (underPageBar) 56f * dp else 0f, sceneWidthPx().toFloat(), sceneHeightPx().toFloat())
+                if (overlay != null) area = area.intersect(overlay.boundsInWindow)
+                ancestors(node).filter { SemanticsActions.ScrollBy in it.config }.forEach {
+                    area = area.intersect(it.boundsInWindow)
+                }
+                return area
+            }
+            fun fullyVisible(node: SemanticsNode): Boolean {
+                val visible = node.boundsInWindow.intersect(viewport(node))
+                return node.size.width > 0 && node.size.height > 0 &&
+                    visible.width >= node.size.width - 1f && visible.height >= node.size.height - 1f
+            }
+            fun requireVisible(node: SemanticsNode, label: String) {
+                check(fullyVisible(node)) { "Popup content clipped: " + label + " bounds=" + node.boundsInWindow + " size=" + node.size }
+            }
+            fun action(node: SemanticsNode): SemanticsNode = (sequenceOf(node) + ancestors(node)).firstOrNull {
+                SemanticsActions.OnClick in it.config || SemanticsProperties.Disabled in it.config
+            } ?: error("Popup entry has no button semantics")
+            fun textNode(text: String, within: SemanticsNode? = null, exact: Boolean = false): SemanticsNode =
+                (within?.descendants() ?: nodes()).firstOrNull { matches(it, text, exact) && fullyVisible(it) }
+                    ?: error("Popup text is not fully visible: " + text)
+            fun click(node: SemanticsNode, entry: String) {
+                check(entry in setOf("history-detail", "device-delete-entry", "snapshot-delete-entry", "snapshot-clear-entry", "password-input-entry", "scan-entry"))
+                val button = action(node)
+                requireVisible(node, entry)
+                requireVisible(button, entry + " button")
+                check(SemanticsProperties.Disabled !in button.config) { "Popup entry disabled: " + entry }
+                check(button.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true) { "Popup entry rejected: " + entry }
+                settle(48)
+            }
+            fun requireType(dialog: Boolean): SemanticsNode {
+                val expected = if (dialog) "app-modal-dialog" else "app-bottom-sheet"
+                val rejected = if (dialog) "app-bottom-sheet" else "app-modal-dialog"
+                val panel = tagged(expected)
+                check(taggedOrNull(rejected) == null) { "Wrong overlay type remains visible: " + rejected }
+                requireVisible(panel, expected)
+                return panel
+            }
+            fun scrollContainer(target: SemanticsNode): SemanticsNode = (sequenceOf(target) + ancestors(target)).firstOrNull {
+                it.config.getOrNull(SemanticsActions.ScrollBy)?.action != null && SemanticsProperties.VerticalScrollAxisRange in it.config
+            } ?: error("Popup content has no vertical scroll semantics")
+            fun scrollToEdge(target: SemanticsNode, end: Boolean) {
+                val id = scrollContainer(target).id
+                repeat(80) {
+                    val scroll = nodes().first { it.id == id }
+                    val axis = scroll.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)!!
+                    val remaining = if (end) axis.maxValue() - axis.value() else axis.value()
+                    if (remaining <= 1f) return
+                    val before = axis.value()
+                    // Semantics ScrollBy has no pointer-up/fling; do not turn a list-edge query into a sheet drag.
+                    val distance = minOf(remaining, maxOf(48f * dp, scroll.boundsInWindow.height * .7f)) * if (end) 1f else -1f
+                    check(scroll.config.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, distance) == true)
+                    settle(8)
+                    val after = nodes().first { it.id == id }.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)!!
+                    check(if (end) after.value() > before || after.maxValue() - after.value() <= 1f else after.value() < before || after.value() <= 1f) {
+                        "Popup scroll did not progress toward its edge"
+                    }
+                }
+                error("Popup content did not reach its scroll edge")
+            }
+            fun reveal(target: () -> SemanticsNode): SemanticsNode {
+                repeat(80) {
+                    val node = target()
+                    if (fullyVisible(node)) return node
+                    val scroll = scrollContainer(node)
+                    val area = viewport(node).intersect(scroll.boundsInWindow)
+                    check(node.size.height <= area.height + 1f) { "Popup entry is taller than its scroll viewport" }
+                    val delta = if (node.positionInWindow.y < area.top) node.positionInWindow.y - area.top
+                        else node.positionInWindow.y + node.size.height - area.bottom
+                    check(scroll.config.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, delta) == true)
+                    settle(8)
+                }
+                error("Popup entry could not be revealed")
+            }
+            fun assertActions(tag: String, vararg labels: String): SemanticsNode {
+                val bar = tagged(tag)
+                requireVisible(bar, tag)
+                labels.forEach { label -> requireVisible(action(textNode(label, bar, exact = true)), tag + " / " + label) }
+                return bar
+            }
+            fun openDeviceDetail() {
+                // 同名自动重连单选行也在页面中，只有历史详情行含“密码 0 级”摘要。
+                val history = reveal {
+                    nodes().filter { matches(it, QA_POPUP_NAME, exact = true) }.map { action(it) }.firstOrNull { button ->
+                        button.descendants().any { matches(it, "密码 0 级") }
+                    } ?: error("History device detail entry is missing")
+                }
+                click(history, "history-detail")
+                val sheet = requireType(dialog = false)
+                val body = tagged("device-detail-content")
+                val input = tagged("device-alias-input")
+                requireVisible(input, "device-alias-input")
+                val left = input.positionInWindow.x - body.positionInWindow.x
+                val right = body.positionInWindow.x + body.size.width - input.positionInWindow.x - input.size.width
+                check(abs(left - 24f * dp) <= 2f * DENSITY && abs(right - 24f * dp) <= 2f * DENSITY) {
+                    "Device alias input must have 24dp body insets: left=" + left / dp + " right=" + right / dp
+                }
+                val summary = textNode(QA_POPUP_ADDRESS, sheet)
+                check(summary.positionInWindow.x >= sheet.positionInWindow.x + 24f * dp - 2f * DENSITY) { "Device summary touches the sheet edge" }
+                val bar = assertActions("device-detail-actions", "关闭", "保存备注", "删除设备")
+                val barTop = bar.positionInWindow.y
+                check(body.positionInWindow.y + body.size.height <= barTop + 1f) { "Device actions overlap the scrolling body" }
+                scrollToEdge(body, end = true)
+                val after = assertActions("device-detail-actions", "关闭", "保存备注", "删除设备")
+                check(abs(after.positionInWindow.y - barTop) <= 1f) { "Device actions moved with the scrolling body" }
+                textNode("9 级厂家", tagged("device-detail-content"), exact = true)
+                scrollToEdge(tagged("device-detail-content"), end = false)
+                settle(24)
+                requireVisible(tagged("device-alias-input"), "device-alias-input after scroll")
+                val returned = assertActions("device-detail-actions", "关闭", "保存备注", "删除设备")
+                check(abs(returned.positionInWindow.y - barTop) <= 1f) { "Device actions moved after returning to the top" }
+                println("popup-detail: " + shot.name + " insetDp=" + left / dp + "/" + right / dp + " fixedActionsTop=" + barTop)
+            }
+            fun snapshotTail() {
+                check(snapshotsBefore.size == 20 && AppStore.snapshotIds() == QA_POPUP_SNAPSHOT_IDS.reversed())
+                val clear = tagged("snapshot-clear-all")
+                scrollToEdge(clear, end = true)
+                val row = tagged("snapshot-row-" + QA_POPUP_SNAPSHOT_IDS.first())
+                val delete = tagged("snapshot-delete-" + QA_POPUP_SNAPSHOT_IDS.first())
+                requireVisible(row, "20th snapshot row")
+                requireVisible(delete, "20th snapshot independent delete")
+                requireVisible(tagged("snapshot-clear-all"), "snapshot-clear-all")
+                val scroll = scrollContainer(tagged("snapshot-clear-all"))
+                val axis = scroll.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)!!
+                check(axis.maxValue() > 0f && axis.maxValue() - axis.value() <= 1f) { "Twenty snapshots did not reach the actual scroll end" }
+                val clearBottom = tagged("snapshot-clear-all").positionInWindow.y + tagged("snapshot-clear-all").size.height
+                val gap = minOf(scroll.boundsInWindow.bottom, sceneHeightPx().toFloat()) - clearBottom
+                // CouiPage owns its 16dp tail gap; Desktop has no system navigation/IME inset.
+                check(gap >= 16f * dp - 2f * DENSITY) { "Snapshot clear action lacks its desktop tail clearance: " + gap / dp }
+                println("popup-snapshot-tail: " + shot.name + " count=20 scroll=" + axis.value() + "/" + axis.maxValue() + " desktopTailDp=" + gap / dp)
+            }
+            check(Bms.repository.linkState.value == LinkState.Idle && !Bms.repository.previewActive.value) { "Popup suite must stay offline" }
+            when (kind) {
+                PopupCheck.DeviceDetail -> openDeviceDetail()
+                PopupCheck.DeviceDelete -> {
+                    openDeviceDetail()
+                    click(textNode("删除设备", tagged("device-detail-actions"), exact = true), "device-delete-entry")
+                    val dialog = requireType(dialog = true)
+                    textNode("删除设备", dialog, exact = true)
+                    textNode("保存的密码与全部数据快照将一并删除", dialog)
+                    requireVisible(action(textNode("取消", dialog, exact = true)), "device delete cancel")
+                    requireVisible(action(textNode("删除", dialog, exact = true)), "device delete confirmation")
+                }
+                PopupCheck.SnapshotsTail -> snapshotTail()
+                PopupCheck.SnapshotDelete -> {
+                    snapshotTail()
+                    click(tagged("snapshot-delete-" + QA_POPUP_SNAPSHOT_IDS.first()), "snapshot-delete-entry")
+                    val dialog = requireType(dialog = true)
+                    textNode("删除快照", dialog, exact = true)
+                    textNode("11-29 10:00", dialog)
+                    requireVisible(action(textNode("取消", dialog, exact = true)), "snapshot delete cancel")
+                    requireVisible(action(textNode("删除", dialog, exact = true)), "snapshot delete confirmation")
+                }
+                PopupCheck.SnapshotsClear -> {
+                    snapshotTail()
+                    click(tagged("snapshot-clear-all"), "snapshot-clear-entry")
+                    val dialog = requireType(dialog = true)
+                    textNode("将删除全部 20 张快照", dialog)
+                    requireVisible(action(textNode("取消", dialog, exact = true)), "snapshot clear cancel")
+                    requireVisible(action(textNode("全部删除", dialog, exact = true)), "snapshot clear confirmation")
+                }
+                PopupCheck.PasswordInput -> {
+                    openDeviceDetail()
+                    val passwordEntry = reveal {
+                        tagged("device-detail-content").descendants().first { matches(it, "3 级", exact = true) }
+                    }
+                    click(passwordEntry, "password-input-entry")
+                    val dialog = requireType(dialog = true)
+                    textNode("第三组密码", dialog, exact = true)
+                    textNode("离线保存到此设备的本地档案，连接后再校验。", dialog)
+                    val input = dialog.descendants().firstOrNull { it.config.getOrNull(SemanticsActions.SetText)?.action != null }
+                        ?: error("Password input semantics are missing")
+                    requireVisible(input, "password input")
+                    val saveBefore = action(textNode("保存", dialog, exact = true))
+                    check(SemanticsProperties.Disabled in saveBefore.config) { "Empty password must disable saving" }
+                    check(input.config.getOrNull(SemanticsActions.SetText)?.action?.invoke(AnnotatedString("12345678")) == true)
+                    settle(8)
+                    val saveAfter = action(textNode("保存", requireType(dialog = true), exact = true))
+                    check(SemanticsProperties.Disabled !in saveAfter.config) { "Nonempty local password input did not enable saving" }
+                    requireVisible(saveAfter, "password save")
+                    requireVisible(action(textNode("取消", tagged("app-modal-dialog"), exact = true)), "password cancel")
+                    // 不点击保存；输入只存在当前组合的 remember 状态。
+                }
+                PopupCheck.Scan -> {
+                    click(textNode("＋", exact = true), "scan-entry")
+                    val sheet = requireType(dialog = false)
+                    textNode("附近的设备", sheet, exact = true)
+                    textNode("当前平台未启用蓝牙扫描", sheet)
+                    val bar = assertActions("scan-actions", "关闭", "连接")
+                    val top = bar.positionInWindow.y
+                    check(SemanticsProperties.Disabled in action(textNode("连接", bar, exact = true)).config) { "Unselected scan connect must stay disabled" }
+                    val history = sheet.descendants().firstOrNull { matches(it, QA_POPUP_NAME, exact = true) }
+                        ?: error("Scan history fixture missing")
+                    scrollToEdge(history, end = true)
+                    textNode(QA_POPUP_NAME, tagged("app-bottom-sheet"), exact = true)
+                    val after = assertActions("scan-actions", "关闭", "连接")
+                    check(abs(after.positionInWindow.y - top) <= 1f) { "Scan actions moved with the scrolling history" }
+                    // 不点历史设备/连接，ShotTransport.supportsScan=false，不发起真实 BLE 操作。
+                }
+            }
+            check(DeviceProfiles.all() == profilesBefore && AppStore.loadSnapshots() == snapshotsBefore) { "Popup review changed saved profiles or snapshots" }
+            check(MockBms.liveParams.value == paramsBefore && MockBms.plainPasswords.value == passwordsBefore) { "Popup review changed device parameters or passwords" }
+            check(Bms.repository.linkState.value == LinkState.Idle && !Bms.repository.previewActive.value) { "Popup review started a connection or snapshot preview" }
+            println("popup-assertions: " + shot.name + " type/visibility and read-only state passed; desktopInsets=0")
+        }
         check(presentedRoute == shot.route) { "Expected ${shot.route}, presented $presentedRoute" }
         val file = File(outDir, "${shot.name}$shotSuffix.png")
         scene.render(t).use { img ->
@@ -869,13 +1186,15 @@ fun main(args: Array<String>) {
     val reviewOnly = System.getenv("SHOT_REVIEW") == "1"
     val repairOnly = System.getenv("SHOT_REPAIR") == "1"
     val brandsOnly = System.getenv("SHOT_BRANDS") == "1"
-    require(listOf(fixturesOnly, reviewOnly, repairOnly, brandsOnly).count { it } <= 1) { "Select one screenshot suite per run" }
+    val popupsOnly = System.getenv("SHOT_POPUPS") == "1"
+    require(listOf(fixturesOnly, reviewOnly, repairOnly, brandsOnly, popupsOnly).count { it } <= 1) { "Select one screenshot suite per run" }
     require(!reviewOnly || withData) { "SHOT_REVIEW requires seeded QA data (do not set SHOT_SEED=0)" }
     val baseDir = File(args.firstOrNull() ?: "build/shots", when {
         reviewOnly -> "review"
         fixturesOnly -> "synthetic-fixtures"
         repairOnly -> "repair"
         brandsOnly -> "brands"
+        popupsOnly -> "popups"
         withData -> "seeded"
         else -> "offline"
     })
@@ -902,6 +1221,7 @@ fun main(args: Array<String>) {
         fixturesOnly -> fixtureShots
         repairOnly -> repairShots
         brandsOnly -> brandShots
+        popupsOnly -> popupShots
         else -> shots
     }
     val unknown = only.toSet() - suite.map { it.name }.toSet()

@@ -6,6 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -21,11 +25,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
 import io.github.suqi8.coui.kmp.basic.Button as CouiButton
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults as CouiButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupArrow
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
 import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
@@ -52,6 +58,7 @@ private fun SettingsCouiSection(
     title: String? = null,
     tail: String? = null,
     notice: (@Composable () -> Unit)? = null,
+    cardTag: String? = null,
     content: CardListGroupScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -69,9 +76,11 @@ private fun SettingsCouiSection(
                 },
             )
         }
-        notice?.invoke()
-        Card(Modifier.fillMaxWidth()) {
-            CardListGroup(content = content)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            notice?.invoke()
+            Card(Modifier.fillMaxWidth().then(cardTag?.let { Modifier.testTag(it) } ?: Modifier)) {
+                CardListGroup(content = content)
+            }
         }
     }
 }
@@ -198,12 +207,29 @@ fun SettingsHomeScreen(
     val readOnlyBoard = family.isReadOnlyBoard || caps.readOnly
     val meterMode = family.isMeter
     var showAdvancedInfo by remember { mutableStateOf(false) }
+    val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
     // COUI 官方骨架：设置首页形态的折叠大标题 + 顶栏辉光；页面本身录进 backdrop，
     // 之后对话框 / 下拉菜单 / 悬浮栏才能对页面内容做模糊（原先 ScreenScaffold 没有 backdrop）。
     CouiPageScaffold(
         title = "设置",
         topBarStyle = CouiTopBarStyle.SettingsHome,
         wide = isWideWindow(),
+        topNotice = {
+            when {
+                previewing -> InfoBanner("快照预览 · 设备信息不是实时数据", kind = "info")
+                hint != null -> InfoBanner(hint!!, kind = "warn", action = "连接设备", onAction = onOpenScan)
+                !connected && id.isEmpty() -> InfoBanner(
+                    "未连接设备 · 连接后自动读取身份区", kind = "warn",
+                    action = "连接设备", onAction = onOpenScan,
+                )
+                !connected -> InfoBanner(
+                    "未连接 · 设备信息为「${MockBms.deviceLabel}」上次成功连接的缓存",
+                    kind = "info", action = "连接设备", onAction = onOpenScan,
+                )
+                reading -> InfoBanner("身份区读取中…", kind = "info")
+                id.isEmpty() && !status.hasData -> InfoBanner("设备身份信息尚未返回", kind = "info")
+            }
+        },
     ) { page ->
         val layoutDirection = LocalLayoutDirection.current
         val pagePadding = page.contentPadding
@@ -220,7 +246,6 @@ fun SettingsHomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val uiScale = uiScaleState.value
-            val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
             SettingsCouiSection("外观") {
                 item(key = "theme") {
                     val themeValues: List<Boolean?> = listOf(null, false, true)
@@ -370,7 +395,6 @@ fun SettingsHomeScreen(
                     }
                 }
             }
-            hint?.let { InfoBanner(it, kind = "warn") }
             // ---- 后台与通知 ----
             // 退到后台之后干什么，此前没有任何策略：仍按 600ms 轮询、占着 BLE 连接，
             // 却没有展示也没有通知（电耗换不回东西）。现在由这一个开关决定两种行为。
@@ -458,16 +482,11 @@ fun SettingsHomeScreen(
                     settingsArrow("event-logs", "设备日志", summary = "历史事件 / 保护次数", onClick = { onOpen(Route.EventLogs) })
                 }
             }
-            SettingsCouiSection("设备信息", tail = family.label, notice = {
-                if (reading) InfoBanner("身份区读取中…", kind = "info")
-                else if (!connected && id.isEmpty()) {
-                    InfoBanner("未连接设备 · 连接后自动读取身份区", kind = "warn")
-                } else if (!connected) {
-                    InfoBanner("未连接 · 以下为「${MockBms.deviceLabel}」上次成功连接的缓存", kind = "info")
-                } else if (id.isEmpty() && !status.hasData) {
-                    InfoBanner("设备身份信息尚未返回", kind = "info")
-                }
-            }) {
+            SettingsCouiSection(
+                title = "设备信息",
+                tail = family.label,
+                cardTag = "settings-device-info-card",
+            ) {
                 if (family.isReadOnlyBoard) settingsValue("mode", "接入模式", "只读")
                 if (caps.runtime && status.hasReading("runtime")) settingsValue("runtime", "运行时间", value = status.runtime)
                 id["swVersion"]?.takeIf { it.isNotBlank() }?.let { settingsValue("swVersion", "软件版本", value = it) }
@@ -642,7 +661,18 @@ fun PasswordScreen(onBack: () -> Unit) {
     val online = status.hasData
     // 电量计没有多级密码机制；入口虽已隐藏，仍保留深链兜底。
     val isMeter = !MockBms.caps.collectAsState().value.permission
-    ScreenScaffold(title = "权限与密码", onBack = onBack) {
+    val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
+    ScreenScaffold(
+        title = "权限与密码", onBack = onBack,
+        topNotice = {
+            if (!isMeter) {
+                if (previewing) InfoBanner("快照预览 · 仅管理本地记住的密码", kind = "info")
+                else if (!connected) InfoBanner(
+                    "未连接设备 · 密码可先存本地，连接后自动校验", kind = "warn",
+                )
+            }
+        },
+    ) {
         if (isMeter) {
             SettingsCouiSection {
                 settingsBasic(
@@ -719,7 +749,7 @@ fun PasswordScreen(onBack: () -> Unit) {
         }
         InfoBanner(
             text = when {
-                !connected -> "未连接设备 · 密码可先存本地，连接后自动校验；密码为明文存储，勿共用设备"
+                !connected -> "密码为明文存储，勿共用设备；仅管理本机记住的密码"
                 saved.isEmpty() -> "尚未记住密码 · 点按密码组进行设置，保存时向设备校验；密码为明文存储，勿共用设备"
                 else -> "已记住 ${saved.size} 组密码 · 连接时自动校验，权限回落会再次校验；密码为明文存储"
             },
@@ -800,8 +830,14 @@ internal fun PasswordEditDialog(address: String, level: Int, onDismiss: () -> Un
         }
     }
 
-    BoundedSettingsDialog(
+    AppModalDialog(
         onDismiss = { if (!busy) onDismiss() },
+        title = if (confirmingClear) "清除已记住的密码？" else passwordGroupTitle(level),
+        summary = when {
+            confirmingClear -> "只移除此设备档案中的${passwordGroupTitle(level)}，不会修改设备密码。自动校验将不再使用它。"
+            connected && sessionDevice -> "保存时向当前设备校验，通过后记住密码。"
+            else -> "离线保存到此设备的本地档案，连接后再校验。"
+        },
         actions = {
             if (confirmingClear) {
                 DialogButtonBar(
@@ -827,26 +863,7 @@ internal fun PasswordEditDialog(address: String, level: Int, onDismiss: () -> Un
             }
         },
     ) {
-        CouiText(
-            if (confirmingClear) "清除已记住的密码？" else passwordGroupTitle(level),
-            fontSize = COUITheme.textStyles.headlineXS.fontSize,
-            fontWeight = FontWeight.Bold,
-            color = COUITheme.colorScheme.labelPrimary,
-        )
-        if (confirmingClear) {
-            CouiText(
-                "只移除此设备档案中的${passwordGroupTitle(level)}，不会修改设备密码。自动校验将不再使用它。",
-                fontSize = COUITheme.textStyles.bodyS.fontSize,
-                color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        } else {
-            CouiText(
-                if (connected && sessionDevice) "保存时向当前设备校验，通过后记住密码。" else "离线保存到此设备的本地档案，连接后再校验。",
-                fontSize = COUITheme.textStyles.bodyS.fontSize,
-                color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+        if (!confirmingClear) {
             CouiText(
                 if (level == 9) "输入 12 段数字，以英文句点分隔，每段为 0–255。" else "输入设备提供的密码，最多 ${io.github.lswlc33.maibms.protocol.ParamTable.slotLen(level)} 个字符。",
                 fontSize = COUITheme.textStyles.bodyS.fontSize,
@@ -859,10 +876,20 @@ internal fun PasswordEditDialog(address: String, level: Int, onDismiss: () -> Un
                 enabled = !busy, isError = error != null,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             )
-            ExpandableGroupHeader(
+            BasicComponent(
                 title = "高级信息",
-                expanded = showAdvancedInfo,
-                onExpandedChange = { showAdvancedInfo = it },
+                insideMargin = PaddingValues(
+                    top = BasicComponentDefaults.InsideMargin.calculateTopPadding(),
+                    bottom = BasicComponentDefaults.InsideMargin.calculateBottomPadding(),
+                ),
+                modifier = Modifier.semantics {
+                    if (!busy) {
+                        if (showAdvancedInfo) collapse { showAdvancedInfo = false; true }
+                        else expand { showAdvancedInfo = true; true }
+                    }
+                },
+                onClick = { showAdvancedInfo = !showAdvancedInfo },
+                endActions = { ExpandableGroupArrow(expanded = showAdvancedInfo) },
                 enabled = !busy,
             )
             ExpandableGroupContent(expanded = showAdvancedInfo) {
@@ -1145,8 +1172,10 @@ fun DeveloperScreen(onBack: () -> Unit) {
             }
         }
         if (confirmClearLog) {
-            BoundedSettingsDialog(
+            AppModalDialog(
                 onDismiss = { confirmClearLog = false },
+                title = "清空全部日志？",
+                summary = "将删除本机保存的日志文件和当前记录，无法撤销。需要保留时，请先复制或导出；不会修改设备。",
                 actions = {
                     DialogButtonBar(
                         negative = DialogButtonBarAction("取消", onClick = { confirmClearLog = false }),
@@ -1158,20 +1187,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                         }),
                     )
                 },
-            ) {
-                CouiText(
-                    "清空全部日志？",
-                    fontSize = COUITheme.textStyles.headlineXS.fontSize,
-                    fontWeight = FontWeight.Bold,
-                    color = COUITheme.colorScheme.labelPrimary,
-                )
-                CouiText(
-                    "将删除本机保存的日志文件和当前记录，无法撤销。需要保留时，请先复制或导出；不会修改设备。",
-                    fontSize = COUITheme.textStyles.bodyS.fontSize,
-                    color = COUITheme.colorScheme.labelSecondary,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+            )
         }
     }
 }

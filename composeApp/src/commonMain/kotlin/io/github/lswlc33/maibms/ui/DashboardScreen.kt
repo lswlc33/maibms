@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
@@ -121,12 +122,40 @@ fun DashboardScreen(
     // 手机/平板横屏、拉宽的桌面窗口自动进；正方形屏与大竖屏不进（表盘在那种窗口里只能压成
     // 一条 2.4:1 的横带）。三端都可以手动进出：顶栏「仪表视图」进、表盘内「退出仪表」出。
     BoxWithConstraints(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
-        if (useClusterLayout(maxWidth, maxHeight) && !showGuide) {
+        if (useClusterLayout(maxWidth, maxHeight, isWindowViewport = false) && !showGuide) {
             ClusterDashboard(status, onExit = { exitCluster() })
         } else {
         CouiPageScaffold(
             title = "麻衣 BMS",
             topBarStyle = CouiTopBarStyle.Small,
+            topNotice = {
+                if (showGuide) {
+                    connectHint?.takeIf { it.isNotBlank() }?.let { InfoBanner(it, kind = "warn") }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(layout.cardGap),
+                    ) {
+                        readError?.takeIf { family.isReadOnlyBoard && !previewing }?.let { InfoBanner(it, kind = "warn") }
+                        if (link == io.github.lswlc33.maibms.transport.LinkState.Connected && !status.hasData && readError == null) {
+                            InfoBanner("蓝牙已连接 · 等待设备返回仪表数据…", kind = "info")
+                        }
+                        if (!previewing) {
+                            when {
+                                manual && !status.connected ->
+                                    InfoBanner("已断开连接 · 点右上角「＋」重新选择设备", kind = "info")
+                                linkDown && connectHint != null -> InfoBanner(connectHint!!, kind = "warn")
+                                linkDown && link == io.github.lswlc33.maibms.transport.LinkState.Idle ->
+                                    InfoBanner("未连接 · 点右上角「＋」扫描设备", kind = "warn")
+                                linkDown ->
+                                    InfoBanner("连接已断开，正在自动重连…（以下为断开前最后数据）", kind = "warn")
+                                linkLost ->
+                                    InfoBanner("设备失联：链路仍在但收不到数据，请靠近电池或检查干扰（以下为最后数据）", kind = "err")
+                            }
+                        }
+                    }
+                }
+            },
             actions = {
                     if (!showGuide) {
                         CouiTextButton(
@@ -151,7 +180,6 @@ fun DashboardScreen(
                     reconnecting = connectionIntentActive && !manual,
                     manuallyDisconnected = manual,
                     deviceName = status.deviceName,
-                    connectHint = connectHint,
                     bottomPadding = bottomPadding,
                     modifier = Modifier.weight(1f).couiPageScroll(page),
                 )
@@ -181,25 +209,11 @@ fun DashboardScreen(
                     collapsedRelayHint = "中继信息".takeIf { relayFolded },
                     onClick = if (relayFolded) expandRelayCard else null,
                 )
-                readError?.takeIf { family.isReadOnlyBoard && !previewing }?.let { InfoBanner(it, kind = "warn") }
-                if (link == io.github.lswlc33.maibms.transport.LinkState.Connected && !status.hasData && readError == null) {
-                    InfoBanner("蓝牙已连接 · 等待设备返回仪表数据…", kind = "info")
-                }
-                // 链路状态横幅也跟着固定：它是卡1状态的直接延续，不该滚走
-                when {
-                    previewing -> PreviewStatusStrip(
+                if (previewing) {
+                    PreviewStatusStrip(
                         previewLabel = previewLabel,
                         onExit = { scope.launch { repo.exitPreview() } },
                     )
-                    manual && !status.connected ->
-                        InfoBanner("已断开连接 · 点右上角「＋」重新选择设备", kind = "info")
-                    linkDown && connectHint != null -> InfoBanner(connectHint!!, kind = "warn")
-                    linkDown && link == io.github.lswlc33.maibms.transport.LinkState.Idle ->
-                        InfoBanner("未连接 · 点右上角「＋」扫描设备", kind = "warn")
-                    linkDown ->
-                        InfoBanner("连接已断开，正在自动重连…（以下为断开前最后数据）", kind = "warn")
-                    linkLost ->
-                        InfoBanner("设备失联：链路仍在但收不到数据，请靠近电池或检查干扰（以下为最后数据）", kind = "err")
                 }
             }
             // 电量计模式：这台中继器正在中继哪块保护板（品牌/名称/MAC）。
@@ -410,168 +424,141 @@ fun ScanDialog(onDismiss: () -> Unit, onConnect: (String, io.github.lswlc33.maib
         supportHint = null
         io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily)
     }
-    val dialogBlur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
     AppBottomSheet(
-        show = true,
+        show = !needsFamily,
+        title = "附近的设备",
         showInMaxHeight = true,
         onDismissRequest = onDismiss,
-        backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
-        backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
-        content = {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                        .padding(18.dp),
-                ) {
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        CouiText("附近的设备", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-                        val families = listOf(null) + io.github.lswlc33.maibms.transport.DeviceFamily.values()
-                            .filter { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
-                        FlowRow(Modifier.fillMaxWidth().selectableGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            families.forEach { family ->
-                                val title = family?.label?.removeSuffix("保护板")?.removeSuffix("电量计") ?: "自动"
-                                val checked = selectedFamily == family
-                                Chip(selected = checked, label = title, onClick = { selectedFamily = family })
-                            }
-                        }
-                        CouiText("广播名被改过时可手选板型；小哈仅广播电量，星恒/智霸/闪充直连协议待确认。", fontSize = 10.sp,
-                            color = COUITheme.colorScheme.labelSecondary)
-                        (supportHint ?: selectedFamily?.connectionSupportHint)?.let {
-                            CouiText(it, fontSize = 11.sp, color = BmsColors.WarnAmber, modifier = Modifier.padding(vertical = 4.dp))
-                        }
-                        CouiText(
-                            when {
-                                !canScan -> "当前平台没有蓝牙扫描（桌面端）"
-                                scanError != null -> scanError!!
-                                scanning -> "扫描中… 保护板 / 电量计 · 信号强度排序"
-                                results.isEmpty() -> "扫描结束 · 未发现保护板/电量计"
-                                else -> "已发现 ${results.size} 台设备"
-                            },
-                            fontSize = 11.5.sp,
-                            color = if (scanError != null) BmsColors.WarnAmber else COUITheme.colorScheme.labelSecondary,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                        )
-                        if (canScan && scanError == null && !scanning && results.isEmpty()) {
-                            CouiText("未发现保护板/电量计。确认设备已上电、手机蓝牙已打开且在附近。",
-                                fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary,
-                                modifier = Modifier.padding(bottom = 6.dp))
-                        }
-                        val history = remember { io.github.lswlc33.maibms.data.DeviceProfiles.all()
-                            .sortedByDescending { it.lastConnectedAt } }
-                        if (history.isNotEmpty()) {
-                            PreferenceCategory(title = "历史设备")
-                            Card {
-                                CardListGroup {
-                                    history.forEach { profile ->
-                                        item(key = "history-${profile.address}") {
-                                            ArrowPreference(
-                                                title = profile.displayName,
-                                                summary = profile.address.takeUnless { profile.displayName == it },
-                                                onClick = {
-                                                    connectSelected(profile.address,
-                                                        profile.family.takeIf { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
-                                                            ?: io.github.lswlc33.maibms.transport.DeviceFamily.matchName(profile.name))
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (results.isNotEmpty()) {
-                            PreferenceCategory(title = "附近设备")
-                            Card {
-                                CardListGroup {
-                                    results.forEach { device ->
-                                        item(key = "scan-${device.address}") {
-                                            RadioButtonPreference(
-                                                title = device.name,
-                                                summary = listOfNotNull(
-                                                    device.address.takeUnless { device.name == it },
-                                                    device.family.label.takeUnless { device.family == io.github.lswlc33.maibms.transport.DeviceFamily.Unknown },
-                                                    device.advertisedSoc?.let { "广播电量 $it%" },
-                                                    "信号 ${device.rssi} dBm",
-                                                ).joinToString(" · "),
-                                                selected = selected == device.address,
-                                                onClick = { selected = device.address },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (scanning) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                            StatusDot(BmsColors.OffGray, 6.dp)
-                            CouiText("正在搜索…", fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 9.dp))
-                        }
-                    }
-                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        if (canScan && !scanning) {
-                            CouiTextButton(
-                                text = "重新扫描",
-                                onClick = { scope.launch { io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily) } },
-                                modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val families = listOf(null) + DeviceFamily.values().filter { it != DeviceFamily.Unknown }
+                    FlowRow(Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        families.forEach { family ->
+                            Chip(
+                                selected = selectedFamily == family,
+                                label = family?.label?.removeSuffix("保护板")?.removeSuffix("电量计") ?: "自动",
+                                onClick = { selectedFamily = family },
                             )
                         }
-                        val fullName = results.firstOrNull { it.address == selected }?.name
-                        val selName = fullName?.let { if (it.length > 12) it.take(12) + "…" else it }
-                        DialogButtonBar(
-                            negative = DialogButtonBarAction("关闭", onClick = onDismiss),
-                            positive = DialogButtonBarAction(
-                                text = if (selName != null) "连接 $selName" else "连接",
-                                enabled = selected != null,
-                                recommended = true,
-                                onClick = {
-                                    selected?.let { address ->
-                                        connectSelected(address, results.firstOrNull { it.address == address }?.family)
-                                    }
-                                },
-                            ),
-                        )
+                    }
+                    CouiText("广播名被改过时可手选板型；小哈仅广播电量，星恒/智霸/闪充直连协议待确认。",
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    (supportHint ?: selectedFamily?.connectionSupportHint)?.let {
+                        CouiText(it, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.error)
+                    }
+                    CouiText(
+                        when {
+                            !canScan -> "当前平台未启用蓝牙扫描"
+                            scanError != null -> scanError!!
+                            scanning -> "扫描中… 保护板 / 电量计 · 信号强度排序"
+                            results.isEmpty() -> "扫描结束 · 未发现保护板/电量计"
+                            else -> "已发现 ${results.size} 台设备"
+                        },
+                        style = COUITheme.textStyles.bodyS,
+                        color = if (scanError != null) COUITheme.colorScheme.error else COUITheme.colorScheme.labelSecondary,
+                    )
+                    if (canScan && scanError == null && !scanning && results.isEmpty()) {
+                        CouiText("未发现保护板/电量计。确认设备已上电、手机蓝牙已打开且在附近。",
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                }
+                val history = remember { io.github.lswlc33.maibms.data.DeviceProfiles.all().sortedByDescending { it.lastConnectedAt } }
+                if (history.isNotEmpty()) {
+                    PreferenceCategory(title = "历史设备",
+                        insideMargin = PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 8.dp))
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                        CardListGroup {
+                            history.forEach { profile ->
+                                item(key = "history-${profile.address}") {
+                                    ArrowPreference(
+                                        title = profile.displayName,
+                                        summary = profile.address.takeUnless { profile.displayName == it },
+                                        onClick = { connectSelected(profile.address,
+                                            profile.family.takeIf { it != DeviceFamily.Unknown }
+                                                ?: DeviceFamily.matchName(profile.name)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (results.isNotEmpty()) {
+                    PreferenceCategory(title = "附近设备",
+                        insideMargin = PaddingValues(start = 32.dp, end = 32.dp, top = 12.dp, bottom = 8.dp))
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                        CardListGroup {
+                            results.forEach { device ->
+                                item(key = "scan-${device.address}") {
+                                    RadioButtonPreference(
+                                        title = device.name,
+                                        summary = listOfNotNull(
+                                            device.address.takeUnless { device.name == it },
+                                            device.family.label.takeUnless { device.family == DeviceFamily.Unknown },
+                                            device.advertisedSoc?.let { "广播电量 $it%" },
+                                            "信号 ${device.rssi} dBm",
+                                        ).joinToString(" · "),
+                                        selected = selected == device.address,
+                                        onClick = { selected = device.address },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-        },
-    )
+            if (canScan && !scanning) {
+                CouiTextButton(text = "重新扫描", modifier = Modifier.fillMaxWidth(),
+                    onClick = { scope.launch { io.github.lswlc33.maibms.data.Bms.repository.startScan(selectedFamily) } })
+            }
+            val selName = results.firstOrNull { it.address == selected }?.name?.let {
+                if (it.length > 12) it.take(12) + "…" else it
+            }
+            Box(Modifier.fillMaxWidth().testTag("scan-actions")) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction("关闭", onClick = onDismiss),
+                    positive = DialogButtonBarAction(
+                        text = if (selName != null) "连接 $selName" else "连接",
+                        enabled = selected != null,
+                        recommended = true,
+                        onClick = { selected?.let { address ->
+                            connectSelected(address, results.firstOrNull { it.address == address }?.family)
+                        } },
+                    ),
+                )
+            }
+        }
+    }
     AppBottomSheet(
         show = needsFamily,
+        title = "选择设备品牌",
+        summary = "这台设备的广播名无法确认品牌，请选择对应协议。",
+        showInMaxHeight = true,
         onDismissRequest = { needsFamily = false },
-        backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
-        backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
-        content = {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                        .padding(18.dp),
-                ) {
-                    CouiText("选择设备品牌", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        CouiText("这台设备的广播名无法确认品牌，请选择对应协议。", fontSize = 12.sp,
-                            color = COUITheme.colorScheme.labelSecondary,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-                        io.github.lswlc33.maibms.transport.DeviceFamily.values()
-                            .filter { it != io.github.lswlc33.maibms.transport.DeviceFamily.Unknown }
-                            .forEach { family ->
-                                CouiTextButton(
-                                    text = family.label,
-                                    onClick = {
-                                        needsFamily = false
-                                        selected?.let { connectSelected(it, family) }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                Card {
+                    CardListGroup {
+                        DeviceFamily.values().filter { it != DeviceFamily.Unknown }.forEach { family ->
+                            item(key = family.name) {
+                                BasicComponent(title = family.label, onClick = {
+                                    needsFamily = false
+                                    selected?.let { connectSelected(it, family) }
+                                })
                             }
+                        }
                     }
-                    DialogButtonBar(
-                        negative = null,
-                        positive = DialogButtonBarAction("取消", onClick = { needsFamily = false }),
-                    )
                 }
             }
-        },
-    )
+            DialogButtonBar(negative = null,
+                positive = DialogButtonBarAction("取消", onClick = { needsFamily = false }))
+        }
+    }
 }
 
 /** 排查建议仅依据官方 BitDict/MosStateDict 名称分类，不推断硬件故障、不建议绕过保护。 */
@@ -606,21 +593,16 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
     if (!caps.antDetails) {
         AppBottomSheet(
             show = true,
-        showInMaxHeight = true,
+            title = "保护与运行状态",
+            showInMaxHeight = true,
             onDismissRequest = onDismiss,
             backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
             backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
             content = {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(max = maxHeight)
-                            .padding(18.dp),
-                    ) {
-                        CouiText("保护与运行状态", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold,
-                            color = COUITheme.colorScheme.labelPrimary)
+                    Column(Modifier.fillMaxWidth().fillMaxHeight()) {
                         Column(
-                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                                .padding(top = 8.dp),
+                            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             listOf("保护" to status.protectPairs, "告警" to status.alarmPairs, "运行状态" to status.statePairs)
@@ -636,28 +618,24 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
                             positive = DialogButtonBarAction("知道了", onClick = onDismiss, recommended = true),
                         )
                     }
-                }
             },
         )
         return
     }
     AppBottomSheet(
         show = true,
+        title = "告警与保护详情",
         showInMaxHeight = true,
         onDismissRequest = onDismiss,
         backgroundModifier = dialogBlur?.backgroundModifier ?: Modifier,
         backgroundColor = dialogBlur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
         content = {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(18.dp)
-        ) {
-            CouiText("告警与保护详情", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-            Spacer(Modifier.height(8.dp))
+        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             // 加了「运行状态」段后内容会明显变长（状态位常有 3~6 条），这里限高并内部滚动，
             // 否则在小屏 / 大字体档下弹窗底部（含"知道了"按钮）会被推出屏幕
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 16.dp)
             ) {
             if (!status.hasData) {
                 CouiText("未连接 · 无数据（连接后显示设备报告的告警与保护）",
@@ -758,11 +736,9 @@ fun ProtectDetailDialog(onDismiss: () -> Unit, onOpenLog: (() -> Unit)? = null) 
             }
             }
             DialogButtonBar(
-                modifier = Modifier.padding(top = 6.dp),
                 negative = onOpenLog?.let { DialogButtonBarAction("查看历史事件", onClick = it) },
                 positive = DialogButtonBarAction("知道了", onClick = onDismiss, recommended = true),
             )
-        }
         }
     })
 }

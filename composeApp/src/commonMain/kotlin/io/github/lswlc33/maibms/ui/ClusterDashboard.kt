@@ -168,6 +168,11 @@ fun ClusterDashboard(
                 // 退出仪表视图：回到卡片列（宽窗口里也退、并保持卡片态；Android 上同时解除锁向）
                 ClusterChip("退出仪表 ✕", u, onClick = onExit)
             }
+            (readError ?: if (linkLost) "设备失联 · 数据停流" else null)?.let { message ->
+                Box(Modifier.fillMaxWidth().padding(horizontal = sideSafe + 8.dp, vertical = 8.dp)) {
+                    InfoBanner(message, kind = "warn")
+                }
+            }
             // ---- 三区主视图：16:9 约束（用户定稿）——宽富余按高定宽居中，高富余按宽定高居中；
             //      富余部分只显背景。竖分隔线画满 16:9 盒高（不再通到顶/底条）。
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -197,8 +202,6 @@ fun ClusterDashboard(
                 }
             }
             // ---- 底条：背景延伸出安全区铺满全宽，内容收在安全区内 ----
-            if (readError != null) CouiText(readError!!, color = palette.amber, fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = sideSafe + 8.dp))
             ClusterBottomBar(status, u, sideSafe, bottomSafe, palette)
         }
     }
@@ -319,8 +322,7 @@ private fun ClusterMidColumn(
             if (caps.protectAlarm && status.protectList.isNotEmpty()) ClusterLed("保护", u, palette.red, true, palette)
         }
         // 剩余 Ah 供剩余时间旁证（占用空间小，跟随底条数据）
-        if (linkLost) CouiText("设备失联 · 数据停流", fontSize = (u.value * 1.2).sp, color = palette.amber)
-        else if (status.hasReading("remaining")) CouiText("剩余 ${fmt1(remainAh)}Ah", fontSize = (u.value * 1.2).sp, color = palette.fg3)
+        if (!linkLost && status.hasReading("remaining")) CouiText("剩余 ${fmt1(remainAh)}Ah", fontSize = (u.value * 1.2).sp, color = palette.fg3)
     }
 }
 

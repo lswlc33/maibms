@@ -4,10 +4,16 @@ package io.github.lswlc33.maibms.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -113,6 +121,8 @@ fun CouiPageScaffold(
     wide: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
+    /** A page-level TopTips slot; it never becomes a scroll item or changes the scroll state. */
+    topNotice: (@Composable () -> Unit)? = null,
     topBarContainer: @Composable (topBar: @Composable () -> Unit) -> Unit = { topBar -> topBar() },
     topBarSearchState: TopAppBarSearchState? = null,
     snackbarHostState: SnackbarHostState? = null,
@@ -172,19 +182,56 @@ fun CouiPageScaffold(
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         // Read the scaffold padding while the list lays out, not here: reading it during
         // composition makes the list trail the collapsing top bar by one frame.
-        val padding = remember(innerPadding, navBottom) { PageContentPadding(innerPadding, navBottom) }
+        val hasNoticeHost = topNotice != null
+        val padding = remember(innerPadding, navBottom, hasNoticeHost) {
+            PageContentPadding(innerPadding, navBottom, hasNoticeHost)
+        }
+        val toolbarPadding = remember(innerPadding) { PageToolbarPadding(innerPadding) }
         val scope = remember(padding, scrollBehavior, backdrop) {
             CouiPageContentScope(padding, scrollBehavior, backdrop)
         }
+        // Reserve the gesture/navigation area outside the scrolling viewport. The page
+        // backdrop still fills it, so edge-to-edge chrome stays visually continuous.
         Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
                 LocalPopupMaterialBlur provides popupBlur,
             ) {
-                content(scope)
+                if (topNotice == null) {
+                    content(scope)
+                } else {
+                    // Keep the toolbar and transient message outside the scroll viewport.
+                    // A connection change only resizes the viewport; it never prepends rows.
+                    Column(Modifier.fillMaxSize().padding(toolbarPadding)) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    val gap = if (placeable.height > 0) 12.dp.roundToPx() else 0
+                                    layout(placeable.width, placeable.height + gap) {
+                                        placeable.placeRelative(0, gap)
+                                    }
+                                }
+                                .testTag("page-top-notice"),
+                        ) { topNotice() }
+                        Box(Modifier.fillMaxWidth().weight(1f).testTag("page-scroll-viewport")) {
+                            content(scope)
+                        }
+                    }
+                }
+            }
             }
         }
     }
+}
+
+/** Toolbar insets are consumed by the fixed host, never by a scrolling content item. */
+private class PageToolbarPadding(private val innerPadding: PaddingValues) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = 0.dp
+    override fun calculateTopPadding(): Dp = innerPadding.calculateTopPadding()
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = 0.dp
+    override fun calculateBottomPadding(): Dp = 0.dp
 }
 
 /** The page content padding: the scaffold padding plus a 12dp top gap, read lazily. */
@@ -192,14 +239,18 @@ fun CouiPageScaffold(
 private class PageContentPadding(
     private val innerPadding: PaddingValues,
     private val navBottom: Dp,
+    private val toolbarConsumed: Boolean,
 ) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = innerPadding.calculateLeftPadding(layoutDirection)
 
-    override fun calculateTopPadding(): Dp = innerPadding.calculateTopPadding() + 12.dp
+    override fun calculateTopPadding(): Dp =
+        (if (toolbarConsumed) 0.dp else innerPadding.calculateTopPadding()) + 12.dp
 
     override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = innerPadding.calculateRightPadding(layoutDirection)
 
-    override fun calculateBottomPadding(): Dp = max(innerPadding.calculateBottomPadding(), navBottom)
+    // The viewport owns the navigation inset; content owns only the remaining bar and tail gap.
+    override fun calculateBottomPadding(): Dp =
+        (innerPadding.calculateBottomPadding() - navBottom).coerceAtLeast(0.dp) + 16.dp
 }
 
 /**
@@ -219,6 +270,7 @@ fun CouiPage(
     wide: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
+    topNotice: (@Composable () -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
     listState: LazyListState = rememberLazyListState(),
     overlays: @Composable () -> Unit = {},
@@ -233,6 +285,7 @@ fun CouiPage(
         wide = wide,
         actions = actions,
         topBarBottomContent = topBarBottomContent,
+        topNotice = topNotice,
         snackbarHostState = snackbarHostState,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {

@@ -60,7 +60,8 @@ fun EventLogScreen(
     val error by MockBms.eventLogError.collectAsState()
     val status by MockBms.status.collectAsState()
     val link by repo.linkState.collectAsState()
-    val connected = link == LinkState.Connected
+    val preview by repo.previewActive.collectAsState()
+    val connected = link == LinkState.Connected && !preview
     val canRead = Perm.canReadLogs(status.permissionLevel)
     val scope = rememberCoroutineScope()
     var loadedOnce by remember { mutableStateOf(false) }
@@ -97,6 +98,28 @@ fun EventLogScreen(
                 },
             )
         },
+        topNotice = {
+            val noticeError = error
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                when {
+                    preview -> InfoBanner(
+                        "快照不包含设备历史事件", kind = "info",
+                    )
+                    !connected -> InfoBanner(
+                        if (status.hasData) "已断开连接 · 日志需要连着设备读" else "未连接设备 · 连接后可读设备内的历史事件",
+                        kind = "warn",
+                    )
+                    !canRead -> InfoBanner(
+                        "读日志需要 ${io.github.lswlc33.maibms.protocol.Perm.READ_LOG_MIN_LEVEL} 级及以上权限（当前 ${status.permissionLevel} 级）",
+                        kind = "warn", action = "去校验", onAction = onOpenPerm,
+                    )
+                    noticeError != null -> InfoBanner(noticeError, kind = "err")
+                    loading && records.isEmpty() -> InfoBanner(
+                        "读取中…（一条一条读，首批 10 条）", kind = "info",
+                    )
+                }
+            }
+        },
     ) { page ->
         val layoutDirection = LocalLayoutDirection.current
         val pagePadding = page.contentPadding
@@ -110,21 +133,7 @@ fun EventLogScreen(
             ),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    when {
-                        !connected -> InfoBanner(
-                            if (status.hasData) "已断开连接 · 日志需要连着设备读" else "未连接设备 · 连接后可读设备内的历史事件",
-                            kind = "warn",
-                        )
-                        !canRead -> InfoBanner(
-                            "读日志需要 ${io.github.lswlc33.maibms.protocol.Perm.READ_LOG_MIN_LEVEL} 级及以上权限（当前 ${status.permissionLevel} 级）",
-                            kind = "warn", action = "去校验", onAction = onOpenPerm,
-                        )
-                        loading && records.isEmpty() -> InfoBanner("读取中…（一条一条读，首批 10 条）", kind = "info")
-                    }
-                    error?.let { InfoBanner(it, kind = "err") }
-                    if (counters.isNotEmpty()) ProtectCounterCard(counters)
-                }
+                if (counters.isNotEmpty()) ProtectCounterCard(counters)
             }
             item {
                 PreferenceCategory(
@@ -144,7 +153,7 @@ fun EventLogScreen(
                             if (records.isEmpty()) {
                                 CouiText(
                                     when {
-                                        !connected || !canRead -> "连上设备后在这里显示历史事件"
+                                        !connected || !canRead -> "暂无可显示的历史事件"
                                         loading -> "读取中…"
                                         else -> "设备里没有历史记录（部分固件不保存日志，或已用「清除系统日志」清过）"
                                     },

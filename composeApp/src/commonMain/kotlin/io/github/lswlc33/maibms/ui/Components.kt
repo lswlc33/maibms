@@ -1076,38 +1076,29 @@ private fun PowerStageDialog(
         { sub = it; error = null }, { s1 = it; error = null },
         { s2 = it; error = null }, { s3 = it; error = null },
     )
-    val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::bottomSheet)
-    AppBottomSheet(
-        show = true, onDismissRequest = onDismiss,
-        backgroundModifier = blur?.backgroundModifier ?: Modifier,
-        backgroundColor = blur?.backgroundColor ?: COUITheme.colorScheme.cardBackground,
-        materialStroke = blur != null,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().imePadding()) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(18.dp)
-        ) {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            CouiText("功率阶梯（换挡进度条）", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary)
-            CouiText("副档位=充电/动能回收共用的量程（如 -1500，填正数也按负值存）；" +
+    AppBottomSheet(show = true, title = "功率阶梯（换挡进度条）",
+        showInMaxHeight = true, onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 16.dp)) {
+                CouiText("副档位=充电/动能回收共用的量程（如 -1500，填正数也按负值存）；" +
                     "三个放电档填上限，功率升到上限就换下一档，不需要的档位可以把上限设得很高",
-                fontSize = 10.5.sp, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 4.dp))
-            fields.forEachIndexed { i, (label, value) ->
-                CouiTextField(
-                    value = value,
-                    // 不过滤/截断输入，非法数字明确报错，不能静默变成另一档值。
-                    onValueChange = setters[i],
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    label = label,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        color = COUITheme.colorScheme.labelPrimary,
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-            }
-            error?.let { CouiText(it, fontSize = 10.sp, color = COUITheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp)) }
+                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                fields.forEachIndexed { i, (label, value) ->
+                    CouiTextField(
+                        value = value,
+                        // Invalid input stays visible; parsing never silently changes a user's value.
+                        onValueChange = setters[i],
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = label,
+                        singleLine = true,
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
+                }
+                error?.let { CouiText(it, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)) }
             }
             DialogButtonBar(
                 negative = DialogButtonBarAction("取消", onClick = onDismiss),
@@ -1117,7 +1108,6 @@ private fun PowerStageDialog(
                     else onConfirm(v)
                 }),
             )
-        }
         }
     }
 }
