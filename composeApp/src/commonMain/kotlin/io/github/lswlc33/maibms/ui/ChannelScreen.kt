@@ -5,6 +5,7 @@ import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +91,7 @@ fun ChannelScreen(onBack: () -> Unit) {
     val connected = link == LinkState.Connected
     var pending by remember { mutableStateOf<BleChannel?>(null) }
     var saved by remember { mutableStateOf(repo.savedChannelFor()) }
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     // 切换完成（已连上且就是用这条通道）或超时就撤掉「切换中…」
     LaunchedEffect(pending, connected, active) {
@@ -103,7 +105,7 @@ fun ChannelScreen(onBack: () -> Unit) {
     // 弹窗 / 菜单 / 悬浮栏才能对页面做模糊。
     CouiPageScaffold(
         title = "通信通道",
-        subtitle = "点击通道卡片即可切换，切换会中断当前通信",
+        subtitle = "点击卡片切换通道",
         onBack = onBack,
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
@@ -118,25 +120,26 @@ fun ChannelScreen(onBack: () -> Unit) {
                     top = pagePadding.calculateTopPadding(),
                     bottom = pagePadding.calculateBottomPadding(),
                 ),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             ChannelSection("当前", tail = if (connected) "已连接" else "未连接") {
                 Card(Modifier.channelCard()) {
                     CardListGroup {
-                        item { BasicComponent(title = "使用中", summary = active?.let { "${it.label}（${it.id}）" } ?: "--") }
+                        item { BasicComponent(title = "使用中", summary = active?.label ?: "--") }
                         item {
                             BasicComponent(title = "设备提供", summary = if (available.isEmpty()) "连接后自动检测"
-                                else available.joinToString(" / ") { it.id })
+                                else available.joinToString(" / ") { it.label })
                         }
                         saved?.let { channel ->
-                            item { BasicComponent(title = "记住的选择", summary = "${channel.label}（${channel.id}）") }
+                            item { BasicComponent(title = "记住的选择", summary = channel.label) }
                         }
                     }
                 }
             }
             val h = hint
             if (h != null) {
-                InfoBanner(h, kind = if (h.contains("无应答") || h.contains("失败") || h.contains("试过")) "warn" else "info")
+                Column(Modifier.padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+                    InfoBanner(h, kind = if (h.contains("无应答") || h.contains("失败") || h.contains("试过")) "warn" else "info")
+                }
             }
             channels.forEach { ch ->
                 ChannelCard(
@@ -156,14 +159,44 @@ fun ChannelScreen(onBack: () -> Unit) {
                 Card(Modifier.channelCard()) {
                     Column(Modifier.padding(16.dp)) {
                         CouiText(
-                            if (family.isReadOnlyBoard) "按设备实际提供的蓝牙模块选择通道；切换只影响本次通信，不会修改保护板参数。收到校验正确的数据后才确认连接。"
-                            else "备用通道的代价：备用 A 占用蓝牙屏的接口、备用 B 占用充电器的接口，" +
+                            if (family.isReadOnlyBoard) "按设备实际提供的蓝牙模块选择通道；切换会短暂中断当前通信，不会修改保护板参数。收到校验正确的数据后才确认连接。"
+                            else "切换会短暂中断当前通信。备用 A 占用蓝牙屏的接口、备用 B 占用充电器的接口，" +
                                 "使用期间对应的外设无法与保护板通信；两条备用通道都不支持固件升级。" +
                                 "默认通道恢复后建议切回默认通道。",
                             fontSize = COUITheme.textStyles.bodyS.fontSize,
                             lineHeight = 15.sp,
                             color = COUITheme.colorScheme.labelSecondary,
                         )
+                    }
+                }
+            }
+            ChannelSection("高级详情") {
+                Card(Modifier.channelCard()) {
+                    Column {
+                        io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader(
+                            title = "查看详情",
+                            summary = "通道标识与蓝牙特征",
+                            expanded = advancedExpanded,
+                            onExpandedChange = { advancedExpanded = it },
+                        )
+                        io.github.suqi8.coui.kmp.basic.ExpandableGroupContent(expanded = advancedExpanded) {
+                            CardListGroup {
+                                channels.forEach { channel ->
+                                    item(key = "channel-details-${channel.id}") {
+                                        BasicComponent(
+                                            title = channel.label,
+                                            summary = listOf(
+                                                "通道 ID：${channel.id}",
+                                                "服务 UUID：${channel.serviceUuid}",
+                                                "写入 UUID：${channel.writeUuid.ifBlank { "按属性自动检测" }}",
+                                                "通知 UUID：${channel.notifyUuid.ifBlank { "按属性自动检测" }}",
+                                                "特征标签：${channel.tag}",
+                                            ).joinToString("\n"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -204,7 +237,12 @@ private fun ChannelCard(
                     CouiText(ch.label, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.Bold,
                         color = COUITheme.colorScheme.labelPrimary)
                     Spacer(Modifier.width(7.dp))
-                    SmallChip(ch.tag)
+                    SmallChip(when (ch) {
+                        BleChannel.Default -> "标准"
+                        BleChannel.BackupA -> "蓝牙屏接口"
+                        BleChannel.BackupB -> "充电器接口"
+                        else -> "设备通道"
+                    })
                 }
                 ChannelAction(
                     text = when {

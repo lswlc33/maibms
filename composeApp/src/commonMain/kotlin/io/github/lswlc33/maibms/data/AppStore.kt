@@ -291,7 +291,7 @@ object AppStore {
     // ---- 界面大小（整体缩放） ----
 
     /**
-     * 界面大小：四档预设 [UI_SCALE_PRESETS]（小 / 标准 / 大 / 特大），默认 1.0。
+     * 界面大小：五档预设 [UI_SCALE_PRESETS]（小 / 标准 / 大 / 特大 / 超大），默认 0.85。
      *
      * 这是**整体缩放**：文字、间距、图标、卡高一起按比例变（不是只改字号），
      * 由 `BmsTheme` 覆盖 `LocalDensity` 落地（dp 与 sp 同乘，系统字号缩放仍然生效）。
@@ -369,22 +369,28 @@ const val POLL_INTERVAL_DEFAULT_MS = 600
 internal fun nearestPollPreset(v: Int): Int =
     POLL_INTERVAL_PRESETS_MS.minByOrNull { kotlin.math.abs(it - v) } ?: POLL_INTERVAL_DEFAULT_MS
 
-/* ---------- 界面大小的四档预设 ---------- */
+/* ---------- 界面大小的五档预设 ---------- */
 
 /**
  * 界面缩放预设：比例 → 档位名；顺序即界面展示顺序。
- * 档位与安卓系统字号档位同量级（0.85 / 1.0 / 1.15 / 1.3），但作用于**整体**（dp 与 sp 同乘）。
+ * 旧档位的存储比例保持不变，仅重命名；新增 0.7 小档，0.85 为新默认标准档。
+ * 作用于**整体**（dp 与 sp 同乘），系统字号缩放仍然生效。
  */
 val UI_SCALE_PRESETS = listOf(
-    0.85f to "小",
-    1.0f to "标准",
-    1.15f to "大",
-    1.3f to "特大",
+    0.7f to "小",
+    0.85f to "标准",
+    1.0f to "大",
+    1.15f to "特大",
+    1.3f to "超大",
 )
 
-/** 默认界面缩放：1.0 = 标准（与系统密度一致，不放大也不缩小） */
-const val UI_SCALE_DEFAULT = 1.0f
+/** 默认界面缩放：0.85 = 标准；已保存的比例不迁移，继续保持原大小。 */
+const val UI_SCALE_DEFAULT = 0.85f
 
 /** 任意值吸附到最近的预设档位（并列取靠前的）；非法值/空列表兜底回默认 */
 internal fun nearestUiScale(v: Float): Float =
-    UI_SCALE_PRESETS.minByOrNull { kotlin.math.abs(it.first - v) }?.first ?: UI_SCALE_DEFAULT
+    if (v.isFinite()) {
+        UI_SCALE_PRESETS.minByOrNull { kotlin.math.abs(it.first - v) }?.first ?: UI_SCALE_DEFAULT
+    } else {
+        UI_SCALE_DEFAULT
+    }

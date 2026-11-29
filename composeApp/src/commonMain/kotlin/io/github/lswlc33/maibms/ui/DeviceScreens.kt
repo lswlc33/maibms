@@ -73,16 +73,9 @@ fun DeviceScreen(onBack: () -> Unit) {
         if (note != null) { kotlinx.coroutines.delay(2000); note = null }
     }
 
-    // 生效中的重连目标：显式指定且还在列表里 → 它；否则上次连接
-    val effectiveTarget = autoTarget
-        ?.takeIf { addr -> profiles.any { it.address == addr } }
-        ?: lastAddress
-
     CouiPageScaffold(
         title = "历史设备",
-        subtitle = "连接过的设备自动入列 · 自动重连：${
-            profiles.firstOrNull { it.address == effectiveTarget }?.displayName ?: "未指定"
-        }",
+        subtitle = "连接过的设备自动入列",
         onBack = onBack,
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
@@ -97,7 +90,6 @@ fun DeviceScreen(onBack: () -> Unit) {
                     top = pagePadding.calculateTopPadding(),
                     bottom = pagePadding.calculateBottomPadding(),
                 ),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             DeviceCouiSection("自动重连", tail = "启动时回连") {
             // 默认 = 上次连接；也可以从历史列表里指定固定目标
@@ -136,11 +128,13 @@ fun DeviceScreen(onBack: () -> Unit) {
                 }
             }
         }
-        InfoBanner(
-            "删除设备会连同其密码与数据快照一并清除；自动重连目标被删后回退为上次连接",
-            kind = "warn", action = "了解", rememberKey = "device-delete-warning",
-        )
-            note?.let { InfoBanner(it, kind = "info") }
+            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                InfoBanner(
+                    "删除设备会连同其密码与数据快照一并清除；自动重连目标被删后回退为上次连接",
+                    kind = "warn", action = "了解", rememberKey = "device-delete-warning",
+                )
+                note?.let { InfoBanner(it, kind = "info") }
+            }
         }
 
         profiles.firstOrNull { it.address == detailFor }?.let { p ->
@@ -175,7 +169,7 @@ fun DeviceScreen(onBack: () -> Unit) {
 private fun AutoRow(title: String, subtitle: String? = null, selected: Boolean, onClick: () -> Unit) {
     RadioButtonPreference(
         title = title,
-        summary = subtitle,
+        summary = subtitle?.takeUnless { it.equals(title, ignoreCase = true) },
         selected = selected,
         onClick = onClick,
     )
@@ -184,13 +178,12 @@ private fun AutoRow(title: String, subtitle: String? = null, selected: Boolean, 
 /** 历史设备列表行：显示名 + 摘要，点行进详情 */
 @Composable
 private fun DeviceRow(profile: DeviceProfile, isLast: Boolean, onClick: () -> Unit) {
-    val summary = buildString {
-        if (isLast) append("上次连接 · ")
-        append(profile.address)
-        append(" · ")
-        append(formatShortDateTime(profile.lastConnectedAt))
-        append(if (!profile.family.usesAntProtocol) " · ${profile.family.label}" else " · 密码 ${profile.passwords.size} 级")
-    }
+    val summary = buildList {
+        if (isLast) add("上次连接")
+        if (!profile.address.equals(profile.displayName, ignoreCase = true)) add(profile.address)
+        add(formatShortDateTime(profile.lastConnectedAt))
+        add(if (!profile.family.usesAntProtocol) profile.family.label else "密码 ${profile.passwords.size} 级")
+    }.joinToString(" · ")
     ArrowPreference(title = profile.displayName, summary = summary, onClick = onClick)
 }
 
@@ -210,7 +203,8 @@ private fun DeviceDetailDialog(
     // 一次只显示一个 Dialog，键盘与返回键不会落到下面的详情窗口。
     if (editingLevel == null) {
         BoundedSettingsDialog(onDismiss = { if (!busy) onDismiss() }) {
-            CouiText(profile.displayName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
+            val displayName = profile.displayName.takeUnless { it.equals(profile.address, ignoreCase = true) } ?: "未命名设备"
+            CouiText(displayName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
                 color = COUITheme.colorScheme.labelPrimary)
             CouiText("${profile.address} · ${formatShortDateTime(profile.lastConnectedAt)}",
                 fontSize = 10.sp, fontFamily = FontFamily.Monospace,

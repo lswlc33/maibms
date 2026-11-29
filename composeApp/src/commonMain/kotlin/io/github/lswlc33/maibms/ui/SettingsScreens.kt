@@ -1,17 +1,14 @@
 package io.github.lswlc33.maibms.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
@@ -29,10 +26,13 @@ import io.github.suqi8.coui.kmp.basic.ButtonDefaults as CouiButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
 import io.github.suqi8.coui.kmp.basic.TextButton as CouiTextButton
 import io.github.suqi8.coui.kmp.basic.Text as CouiText
 import io.github.suqi8.coui.kmp.basic.TextField as CouiTextField
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
@@ -43,21 +43,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /**
  * 设置页分区：COUI 的 PreferenceCategory 标题 + Card + CardListGroup。
  * 行的内距、行高、分隔线全部交给库，本文件不再手画标题行/分隔线。
- * 页面容器左右已有 12dp（CouiPageScaffold 的内容页边距），卡再补 4dp 凑出 COUI 的 16dp 页边距；
- * 标题起点与尾随文字取 20dp（4 + 16），和卡内行文字左对齐。
+ * 页面容器统一提供 16dp 横距与 16dp 分区间距；分区自身不再叠加页边距。
+ * 分组标题与行内边距保留 COUI 默认值，避免与 ScreenScaffold 重复计入。
  * @param tail 分区标题右侧的次要说明；技术细节（0x23 这类寄存器号）不放在这里
  */
 @Composable
 private fun SettingsCouiSection(
     title: String? = null,
     tail: String? = null,
+    notice: (@Composable () -> Unit)? = null,
     content: CardListGroupScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         if (title != null) {
             PreferenceCategory(
                 title = title,
-                insideMargin = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 8.dp),
                 endWidget = if (tail == null) null else {
                     {
                         CouiText(
@@ -69,8 +69,8 @@ private fun SettingsCouiSection(
                 },
             )
         }
-        // 卡自己带 16dp 下边距，与分区标题的 8dp 上边距凑成 COUI 的 24dp 间距
-        Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
+        notice?.invoke()
+        Card(Modifier.fillMaxWidth()) {
             CardListGroup(content = content)
         }
     }
@@ -92,6 +92,51 @@ private fun CardListGroupScope.settingsBasic(
             onClick = onClick,
             endActions = endActions,
         )
+    }
+}
+
+/** 身份与诊断数值优先横排，长值可换行，不截断设备标识。 */
+private fun CardListGroupScope.settingsValue(key: String, title: String, value: String) {
+    item(key = key) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val valueWidth = maxWidth * 0.6f
+            BasicComponent(
+                title = title,
+                endActions = {
+                    CouiText(
+                        text = value,
+                        modifier = Modifier.widthIn(max = valueWidth),
+                        fontSize = COUITheme.textStyles.bodyM.fontSize,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        textAlign = TextAlign.End,
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** 原生展开行提供旋转箭头、展开动画及无障碍展开/收起操作。 */
+private fun CardListGroupScope.settingsExpandable(
+    key: String,
+    title: String,
+    summary: String? = null,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    content: CardListGroupScope.() -> Unit,
+) {
+    item(key = key) {
+        Column(Modifier.fillMaxWidth()) {
+            ExpandableGroupHeader(
+                title = title,
+                summary = summary,
+                expanded = expanded,
+                onExpandedChange = onExpandedChange,
+            )
+            ExpandableGroupContent(expanded = expanded) {
+                CardListGroup(content = content)
+            }
+        }
     }
 }
 
@@ -152,6 +197,7 @@ fun SettingsHomeScreen(
     val caps by MockBms.caps.collectAsState()
     val readOnlyBoard = family.isReadOnlyBoard || caps.readOnly
     val meterMode = family.isMeter
+    var showAdvancedInfo by remember { mutableStateOf(false) }
     // COUI 官方骨架：设置首页形态的折叠大标题 + 顶栏辉光；页面本身录进 backdrop，
     // 之后对话框 / 下拉菜单 / 悬浮栏才能对页面内容做模糊（原先 ScreenScaffold 没有 backdrop）。
     CouiPageScaffold(
@@ -164,13 +210,14 @@ fun SettingsHomeScreen(
         Column(
             Modifier.fillMaxSize().couiPageScroll(page).verticalScroll(rememberScrollState())
                 .padding(
-                    start = pagePadding.calculateLeftPadding(layoutDirection) + 12.dp,
-                    end = pagePadding.calculateRightPadding(layoutDirection) + 12.dp,
+                    // page.contentPadding 不提供额外横距：页面 16dp + Section 0dp = 16dp。
+                    start = pagePadding.calculateLeftPadding(layoutDirection) + 16.dp,
+                    end = pagePadding.calculateRightPadding(layoutDirection) + 16.dp,
                     top = pagePadding.calculateTopPadding(),
                     // 悬浮底栏的高度由外层（App.kt）让出；这里保留原有尾距，最后一张卡不会被底栏压住
                     bottom = bottomPadding,
                 ),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             val uiScale = uiScaleState.value
             val previewing by io.github.lswlc33.maibms.data.Bms.repository.previewActive.collectAsState()
@@ -204,6 +251,7 @@ fun SettingsHomeScreen(
                 }
                 if (colorMode == "custom") {
                     item(key = "key-color") {
+                        // 用户可选主题种子色，不是写死的界面文字/背景色；仍由主题生成语义色。
                         val presets = listOf(
                             "绿色" to 0xFF4CAF50L,
                             "蓝色" to 0xFF3B82F6L,
@@ -224,8 +272,7 @@ fun SettingsHomeScreen(
                     }
                 }
                 item(key = "ui-scale") {
-                    // 四档预设同样收成一行下拉：当前档位显示在行尾，点开才展开，
-                    // 不再把四条大号 radio 铺满首屏（缩放说明留在 summary，不单独占行）
+                    // 五档预设保持一行下拉，当前档位显示在行尾；缩放说明留在 summary。
                     val idx = UI_SCALE_PRESETS.indices.minByOrNull { abs(UI_SCALE_PRESETS[it].first - uiScale) } ?: 0
                     OverlayDropdownPreference(
                         items = UI_SCALE_PRESETS.map { it.second },
@@ -238,28 +285,53 @@ fun SettingsHomeScreen(
                         },
                     )
                 }
-                // 内置静态快照不入库，未连接设备时可预览实际排版。
-                settingsArrow(
-                    key = "ui-preview",
-                    title = "UI 预览",
-                    summary = when {
-                        previewing -> "预览中"
-                        connected -> "已连接 · 先断开"
-                        else -> "72V·114Ah 预设快照"
-                    },
-                    enabled = !connected,
-                    onClick = {
-                        scope.launch {
-                            io.github.lswlc33.maibms.data.Bms.repository.enterPreview(
-                                io.github.lswlc33.maibms.data.UiPreview.snapshot()
-                            )
-                            onPreviewUi()
-                        }
-                    },
-                )
+                item(key = "ui-preview") {
+                    val presets = io.github.lswlc33.maibms.data.UiPreview.presets
+                    val activePreset = if (previewing) presets.indexOfFirst { it.label == status.deviceName } else -1
+                    val savedSnapshot = previewing && activePreset < 0
+                    val presetOffset = if (savedSnapshot) 2 else 1
+                    var previewBusy by remember { mutableStateOf(false) }
+                    val options = buildList {
+                        add("关闭预览")
+                        if (savedSnapshot) add("当前快照 · "+status.deviceName)
+                        addAll(presets.map { it.label })
+                    }
+                    OverlayDropdownPreference(
+                        title = "UI 预览",
+                        items = options,
+                        selectedIndex = when {
+                            savedSnapshot -> 1
+                            activePreset >= 0 -> activePreset + presetOffset
+                            else -> 0
+                        },
+                        summary = if (connected) "已连接 · 先断开" else "按品牌实际能力展示；样例离线载入，不连接或写入设备",
+                        maxHeight = 420.dp,
+                        enabled = !connected && !previewBusy,
+                        onSelectedIndexChange = { index ->
+                            if (!connected && !previewBusy) {
+                                val preset = presets.getOrNull(index - presetOffset)
+                                if (index == 0 || preset != null) {
+                                    previewBusy = true
+                                    scope.launch {
+                                        try {
+                                            val repository = io.github.lswlc33.maibms.data.Bms.repository
+                                            if (index == 0) repository.exitPreview()
+                                            else if (preset != null) {
+                                                repository.enterPreview(preset.snapshot())
+                                                onPreviewUi()
+                                            }
+                                        } finally {
+                                            previewBusy = false
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
             }
-            SettingsCouiSection("连接", tail = "BLE") {
-                settingsBasic("source", "数据源", summary = if (realBle) "真机 BLE" else "未就绪")
+            SettingsCouiSection("连接", tail = "蓝牙") {
+                settingsBasic("source", "数据来源", summary = if (realBle) "设备蓝牙" else "尚未就绪")
                 settingsBasic(
                     key = "link-state",
                     title = "链路状态",
@@ -279,7 +351,7 @@ fun SettingsHomeScreen(
                         title = "通信通道",
                         summary = when {
                             !io.github.lswlc33.maibms.data.Bms.repository.supportsChannelSwitch -> "需真机 BLE"
-                            chActive != null -> "${chActive.label}（${chActive.id}）"
+                            chActive != null -> chActive.label
                             else -> "连接后自动探测"
                         },
                         onClick = { onOpen(Route.Channels) },
@@ -315,7 +387,12 @@ fun SettingsHomeScreen(
                     bgMonitor = v
                     io.github.lswlc33.maibms.data.Bms.repository.setBackgroundMonitor(v)
                 }
-                SettingsCouiSection("后台与通知", tail = "Android") {
+                SettingsCouiSection("后台与通知", tail = "Android", notice = {
+                    monitoring.error?.let { message -> InfoBanner("后台监控失败：$message", kind = "warn") }
+                    if (!monitoring.notificationAllowed) {
+                        InfoBanner("通知权限未授予 · 请到系统设置允许通知；开关偏好不代表监控服务已运行", kind = "warn")
+                    }
+                }) {
                     item(key = "background-monitor") {
                         SwitchPreference(title = "后台监控", checked = bgMonitor, onCheckedChange = ::setBgMonitor)
                     }
@@ -331,14 +408,6 @@ fun SettingsHomeScreen(
                             else -> "已关闭"
                         },
                     )
-                    monitoring.error?.let { message ->
-                        item(key = "monitor-error") { InfoBanner("后台监控失败：$message", kind = "warn") }
-                    }
-                    if (!monitoring.notificationAllowed) {
-                        item(key = "notification-permission") {
-                            InfoBanner("通知权限未授予 · 请到系统设置允许通知；开关偏好不代表监控服务已运行", kind = "warn")
-                        }
-                    }
                     if (bgMonitor && caps.antDetails) {
                         item(key = "alarm-notify") {
                             SwitchPreference(title = "告警通知", checked = alarmNotify, onCheckedChange = {
@@ -347,19 +416,17 @@ fun SettingsHomeScreen(
                             })
                         }
                     }
-                    item(key = "monitor-note") {
-                        CouiText(
-                            (if (!caps.antDetails)
-                                "退到后台继续读取仪表数据；关闭时暂停轮询省电，回到前台恢复。实时数据中断时可提醒，设备保护状态请查看仪表盘。"
-                            else if (bgMonitor)
-                                "开启偏好后，有连接且通知权限允许时才会保持后台轮询并显示常驻通知；实际状态见上方。保护/告警新触发及设备失联时发通知，前台不重复提醒。"
-                            else
-                                "关闭时退到后台暂停轮询省电，回前台立即恢复（连接保留）。打开后会常驻一条通知，保护/告警触发时能收到提醒。") +
-                                "支持时使用安卓原生实时活动，否则显示普通通知；展开可查看电压、电流、功率与全部有效温度。",
-                            fontSize = 9.5.sp, color = COUITheme.colorScheme.labelSecondary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
+                    settingsBasic(
+                        key = "monitor-note",
+                        title = "后台行为",
+                        summary = (if (!caps.antDetails)
+                            "退到后台继续读取仪表数据；关闭时暂停轮询省电，回到前台恢复。实时数据中断时可提醒，设备保护状态请查看仪表盘。"
+                        else if (bgMonitor)
+                            "有连接且通知权限允许时才会保持后台轮询并显示常驻通知，实际状态见上方。保护、告警新触发及设备失联时发通知，前台不重复提醒。"
+                        else
+                            "关闭时退到后台暂停轮询省电，回到前台立即恢复，连接保留。开启后显示常驻通知，保护、告警触发时可收到提醒。") +
+                            "支持时使用安卓原生实时活动，否则显示普通通知；展开可查看电压、电流、功率与全部有效温度。",
+                    )
                 }
             }
             SettingsCouiSection {
@@ -377,11 +444,11 @@ fun SettingsHomeScreen(
                     settingsArrow(
                         key = "password",
                         title = "权限与密码",
-                        summary = if (saved.isEmpty()) "未设置" else "已记住 " + saved.keys.sorted().joinToString("/") + " 级",
+                        summary = if (saved.isEmpty()) "尚未记住密码" else "已记住 ${saved.size} 组密码",
                         onClick = { onOpen(Route.Password) },
                     )
                 }
-                settingsArrow(key = "developer", title = "开发者", onClick = { onOpen(Route.Developer) })
+                settingsArrow(key = "developer", title = "开发者与诊断", summary = "连接统计、调试与日志", onClick = { onOpen(Route.Developer) })
             }
             // 设备日志（0x13/0x15 历史事件与保护计数）只有真实连接的蚂蚁保护板才有；
             // 电量计无此数据，未连接/演示模式读了也是空——入口随之隐藏
@@ -391,32 +458,47 @@ fun SettingsHomeScreen(
                     settingsArrow("event-logs", "设备日志", summary = "历史事件 / 保护次数", onClick = { onOpen(Route.EventLogs) })
                 }
             }
-            SettingsCouiSection("关于", tail = family.label) {
-                if (family.isReadOnlyBoard) settingsBasic("mode", "接入模式", summary = "只读")
-                if (reading) item(key = "identity-status") { InfoBanner("身份区读取中…", kind = "info") }
-                else if (!connected && id.isEmpty()) item(key = "identity-status") {
+            SettingsCouiSection("设备信息", tail = family.label, notice = {
+                if (reading) InfoBanner("身份区读取中…", kind = "info")
+                else if (!connected && id.isEmpty()) {
                     InfoBanner("未连接设备 · 连接后自动读取身份区", kind = "warn")
-                } else if (!connected) item(key = "identity-status") {
+                } else if (!connected) {
                     InfoBanner("未连接 · 以下为「${MockBms.deviceLabel}」上次成功连接的缓存", kind = "info")
-                } else if (id.isEmpty() && !status.hasData) item(key = "identity-status") {
+                } else if (id.isEmpty() && !status.hasData) {
                     InfoBanner("设备身份信息尚未返回", kind = "info")
                 }
-                if (caps.runtime && status.hasReading("runtime")) settingsBasic("runtime", "运行时间", summary = status.runtime)
-                id["swVersion"]?.takeIf { it.isNotBlank() }?.let { settingsBasic("swVersion", "软件版本", summary = it) }
-                id["hwVersion"]?.takeIf { it.isNotBlank() }?.let { settingsBasic("hwVersion", "硬件版本", summary = it) }
+            }) {
+                if (family.isReadOnlyBoard) settingsValue("mode", "接入模式", "只读")
+                if (caps.runtime && status.hasReading("runtime")) settingsValue("runtime", "运行时间", value = status.runtime)
+                id["swVersion"]?.takeIf { it.isNotBlank() }?.let { settingsValue("swVersion", "软件版本", value = it) }
+                id["hwVersion"]?.takeIf { it.isNotBlank() }?.let { settingsValue("hwVersion", "硬件版本", value = it) }
                 val batteryType = id["batteryType"] ?: status.batteryType.takeUnless { it == "--" }
-                batteryType?.takeIf { it.isNotBlank() }?.let { settingsBasic("batteryType", "电池类型", summary = it) }
-                if (caps.antDetails && !readOnlyBoard) {
-                    id["boot"]?.takeIf { it.isNotBlank() }?.let { settingsBasic("boot", "Boot 版本", summary = it) }
-                    settingsBasic("device-address", "设备地址", summary = "A1")
-                    id["packId"]?.takeIf { it.isNotBlank() }?.let { settingsBasic("packId", "电池组 ID", summary = it) }
-                    id["codeKey"]?.takeIf { it.isNotBlank() }?.let { settingsBasic("codeKey", "Code Key", summary = it) }
-                }
+                batteryType?.takeIf { it.isNotBlank() }?.let { settingsValue("batteryType", "电池类型", value = it) }
                 listOf("serialNo" to "序列号", "cellCount" to "电芯串数", "model" to "设备型号",
                     "productName" to "产品型号", "packSerial" to "电池组序列号", "productionDate" to "生产日期")
-                    .forEach { (key, label) -> id[key]?.takeIf { it.isNotBlank() }?.let { settingsBasic(key, label, summary = it) } }
-                bleName?.trim()?.takeIf { it.isNotBlank() }?.let { settingsBasic("ble-name", "蓝牙名称", summary = it) }
-                if (caps.antDetails && !readOnlyBoard) settingsBasic("ble-address", "蓝牙地址", summary = MockBms.savedAddress ?: "--")
+                    .forEach { (key, label) -> id[key]?.takeIf { it.isNotBlank() }?.let { settingsValue(key, label, value = it) } }
+                bleName?.trim()?.takeIf { it.isNotBlank() }?.let { settingsValue("ble-name", "蓝牙名称", value = it) }
+                settingsExpandable(
+                    key = "advanced-information",
+                    title = "高级信息",
+                    summary = "设备标识与连接细节，仅用于排查问题",
+                    expanded = showAdvancedInfo,
+                    onExpandedChange = { showAdvancedInfo = it },
+                ) {
+                    if (caps.antDetails && !readOnlyBoard) {
+                        id["boot"]?.takeIf { it.isNotBlank() }?.let { settingsValue("boot", "启动程序版本", value = it) }
+                        settingsValue("device-address", "设备协议地址", value = "A1")
+                        id["packId"]?.takeIf { it.isNotBlank() }?.let { settingsValue("packId", "电池组标识", value = it) }
+                        id["codeKey"]?.takeIf { it.isNotBlank() }?.let { settingsValue("codeKey", "设备校验标识（Code Key）", value = it) }
+                        settingsValue("ble-address", "蓝牙地址", value = MockBms.savedAddress ?: "--")
+                    }
+                    channelActive?.let { channel ->
+                        settingsValue("channel-id", "通信通道标识", value = "${channel.label} · ${channel.id}")
+                    }
+                    if (channelActive == null && (!caps.antDetails || readOnlyBoard)) {
+                        settingsBasic("advanced-empty", "暂无高级信息", summary = "连接设备并完成读取后可查看")
+                    }
+                }
             }
             AboutAppCard()
         }
@@ -450,7 +532,7 @@ private fun AboutAppCard() {
         )
     }
 
-    SettingsCouiSection("关于本软件", tail = "MIT · 开源") {
+    SettingsCouiSection("关于应用", tail = "MIT · 开源") {
         settingsArrow(
             key = "repository",
             title = "项目仓库",
@@ -476,7 +558,7 @@ private fun AboutAppCard() {
                 },
             )
         }
-        settingsArrow(
+        settingsBasic(
             key = "check-update",
             title = "检查更新",
             summary = if (checking) "检查中…" else when (val r = result) {
@@ -529,11 +611,22 @@ private fun AboutAppCard() {
         "应用只与设备通信；检查更新时仅访问 GitHub/镜像的公开接口",
         fontSize = COUITheme.textStyles.caption.fontSize,
         color = COUITheme.colorScheme.labelSecondary,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
     )
 }
 
 /* ---------- S13 权限与密码（设备密码库） ---------- */
+
+/** 展示名仅标识密码分组，不推断各权限等级的能力；准确等级统一收在高级信息。 */
+private fun passwordGroupTitle(level: Int): String = when (level) {
+    1 -> "第一组密码"
+    2 -> "第二组密码"
+    3 -> "第三组密码"
+    4 -> "第四组密码"
+    5 -> "第五组密码"
+    9 -> "厂家密码"
+    else -> "其他密码组"
+}
 
 @Composable
 fun PasswordScreen(onBack: () -> Unit) {
@@ -544,90 +637,105 @@ fun PasswordScreen(onBack: () -> Unit) {
     val link by io.github.lswlc33.maibms.data.Bms.repository.linkState.collectAsState()
     val connected = link == io.github.lswlc33.maibms.transport.LinkState.Connected
     var editing by remember { mutableStateOf<Int?>(null) }
-    // 未连接时实时数据里没有设备名，用记住的那台；否则会显示成「设备：--」
+    var showAdvancedInfo by remember { mutableStateOf(false) }
     val label = MockBms.deviceLabel
     val online = status.hasData
-    // 多级密码（0x23/0x25）是蚂蚁保护板专有：电量计没有这套机制，
-    // 页面只剩一句说明（入口在设置页已隐藏，这里兜底防深链直进）
+    // 电量计没有多级密码机制；入口虽已隐藏，仍保留深链兜底。
     val isMeter = !MockBms.caps.collectAsState().value.permission
     ScreenScaffold(title = "权限与密码", onBack = onBack) {
-        // 设备名 + 权限级数原来塞在顶栏 subtitle 里，窄屏必被截成省略号：下沉成正文说明行
-        CouiText(
-            buildString {
-                append("设备：$label · ")
-                if (online) append("当前权限 ${status.permissionLevel} 级")
-                else append("未连接（权限 ${status.permissionLevel} 级）")
-                if (saved.isNotEmpty()) append(" · 已记住 " + saved.keys.sorted().joinToString("/") + " 级密码")
-            },
-            fontSize = COUITheme.textStyles.bodyS.fontSize,
-            color = COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-        )
         if (isMeter) {
-            // 旧的 SectionCard 写法一并换掉，与页内其它分区同一种骨架
             SettingsCouiSection {
-                item(key = "meter-notice") {
-                    CouiText(
-                        "多级密码校验仅适用于蚂蚁保护板；当前设备的连接选项见只读参数页。",
-                        fontSize = COUITheme.textStyles.bodyS.fontSize,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-                }
+                settingsBasic(
+                    "password-unavailable", "当前设备不支持多级密码",
+                    summary = "多级密码校验仅适用于蚂蚁保护板；当前设备的连接选项见只读参数页。",
+                )
             }
             return@ScreenScaffold
         }
-        SettingsCouiSection("该设备的密码库", tail = "点行设置/修改") {
+        SettingsCouiSection {
+            settingsBasic("password-device", "当前设备", summary = label)
+            settingsBasic(
+                "authentication-state", "密码校验状态",
+                summary = when {
+                    !connected -> "未连接 · 可管理本地记住的密码"
+                    !online -> "已连接 · 等待设备返回状态"
+                    status.permissionLevel > 0 -> "已通过密码校验"
+                    else -> "尚未通过密码校验"
+                },
+            )
+        }
+        SettingsCouiSection("设备密码库", tail = "点按编辑") {
             passwords.forEach { pw ->
-                val masked = pw.masked ?: "未设置"
-                settingsArrow(
+                val masked = pw.masked ?: "尚未记住"
+                settingsBasic(
                     key = "password-${pw.level}",
-                    title = if (pw.level == 9) "9 级厂家" else "${pw.level} 级",
-                    summary = if (pw.isCurrent) "$masked · 当前" else masked,
+                    title = passwordGroupTitle(pw.level),
+                    summary = if (pw.isCurrent) "$masked · 当前使用" else masked,
                     onClick = { editing = pw.level },
                 )
             }
         }
         SettingsCouiSection("连接行为") {
-            // 7 个等级原来是行内展开的一长串 radio（点一次要滑很久）：改成下拉，行尾直接显示当前档
+            // 保留所有目标等级，包括自动与厂家密码；只改变面向用户的展示名。
             val levels = listOf(0, 1, 2, 3, 4, 5, 9)
-            fun levelLabel(lv: Int) = when (lv) {
-                0 -> "自动（最高可用）"
-                9 -> "9 级厂家"
-                else -> "$lv 级"
-            }
             item(key = "auto-upgrade") {
                 OverlayDropdownPreference(
-                    items = levels.map { levelLabel(it) },
+                    items = levels.map { if (it == 0) "自动（最高可用）" else passwordGroupTitle(it) },
                     selectedIndex = levels.indexOf(autoLevel).coerceAtLeast(0),
-                    title = "连接后自动升级到",
-                    summary = if (autoLevel > 0) "当前 $autoLevel 级" else "当前自动（最高可用）",
+                    title = "连接后自动校验",
+                    summary = "使用已记住的密码；设备权限回落时会再次校验",
                     onSelectedIndexChange = { i ->
                         io.github.lswlc33.maibms.data.Bms.repository.setAutoUpgradeTarget(levels[i])
                     },
                 )
             }
+            settingsExpandable(
+                key = "password-advanced",
+                title = "高级信息",
+                summary = "查看设备权限等级与密码分组的对应关系",
+                expanded = showAdvancedInfo,
+                onExpandedChange = { showAdvancedInfo = it },
+            ) {
+                settingsValue(
+                    "current-permission", "设备权限等级",
+                    value = when {
+                        connected && online -> "${status.permissionLevel} 级"
+                        connected -> "等待设备返回"
+                        else -> "未连接 · 上次读取为 ${status.permissionLevel} 级"
+                    },
+                )
+                settingsValue(
+                    "saved-levels", "本地已记住的等级",
+                    value = if (saved.isEmpty()) "无" else saved.keys.sorted().joinToString(" / ") + " 级",
+                )
+                settingsValue(
+                    "auto-level", "自动校验目标",
+                    value = if (autoLevel == 0) "自动选择最高可用等级" else "${passwordGroupTitle(autoLevel)} · $autoLevel 级",
+                )
+                passwords.forEach { pw ->
+                    settingsValue("level-map-${pw.level}", passwordGroupTitle(pw.level), value = "对应设备 ${pw.level} 级权限")
+                }
+            }
         }
-        // 页尾原来叠着三条状态横幅 + 一条明文提醒，只留一条：状态与提醒合成一句
-        val savedLabel = if (saved.isEmpty()) null else saved.keys.sorted().joinToString("/") + " 级"
         InfoBanner(
             text = when {
-                !connected -> "未连接设备 · 密码可先存本地，连上后自动校验；密码为明文存储，勿共用设备"
-                savedLabel == null -> "尚未记住密码 · 点上方等级设置，保存时直接向设备校验；密码为明文存储，勿共用设备"
-                else -> "已记住 $savedLabel 密码 · 连接时自动升级，权限回落会自动重升；密码为明文存储"
+                !connected -> "未连接设备 · 密码可先存本地，连接后自动校验；密码为明文存储，勿共用设备"
+                saved.isEmpty() -> "尚未记住密码 · 点按密码组进行设置，保存时向设备校验；密码为明文存储，勿共用设备"
+                else -> "已记住 ${saved.size} 组密码 · 连接时自动校验，权限回落会再次校验；密码为明文存储"
             },
-            kind = if (connected && savedLabel != null) "info" else "warn",
+            kind = if (connected && saved.isNotEmpty()) "info" else "warn",
             action = "了解", rememberKey = "password-plaintext",
         )
+        // 位于页面内容作用域（不是 lazy item），继承本页的 COUI 弹层宿主与 backdrop。
+        editing?.let { lv -> MockBms.savedAddress?.let { addr ->
+            PasswordEditDialog(addr, lv, onDismiss = { editing = null })
+        } }
     }
-    editing?.let { lv -> MockBms.savedAddress?.let { addr ->
-        PasswordEditDialog(addr, lv, onDismiss = { editing = null })
-    } }
 }
 
 /**
- * 某一级的密码设置弹窗：保存（连上时顺带校验，成功即升权）/ 清除。
- * @param address 密码归属的历史设备地址；当前连接/记忆设备走会话校验路径，其余设备离线写入档案
+ * 保存时对当前连接设备校验，其他设备离线写入档案；清除只影响本机记住的密码。
+ * @param address 密码归属的历史设备地址
  */
 @Composable
 internal fun PasswordEditDialog(address: String, level: Int, onDismiss: () -> Unit) {
@@ -639,146 +747,158 @@ internal fun PasswordEditDialog(address: String, level: Int, onDismiss: () -> Un
     var input by remember(address, level) { mutableStateOf(existing ?: "") }
     var busy by remember(address, level) { mutableStateOf(false) }
     var confirmingClear by remember(address, level) { mutableStateOf(false) }
+    var showAdvancedInfo by remember(address, level) { mutableStateOf(false) }
     var error by remember(address, level) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    BoundedSettingsDialog(onDismiss = { if (!busy) onDismiss() }) {
-        CouiText(
-            if (level == 9) "厂家密码" else "$level 级密码",
-            fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = COUITheme.colorScheme.labelPrimary,
-        )
-        // 原来的「(12 段点分十进制…)」括号塞在标题里太长，寄存器地址也不是给人看的：拆成一行说明
-        CouiText(
-            buildString {
-                append("长度 ")
-                append(io.github.lswlc33.maibms.protocol.ParamTable.slotLen(level))
-                append(" 字节")
-                append(if (level == 9) " · 12 段点分十进制" else " · 逐字节输入")
-                append(if (connected && sessionDevice) " · 保存时向设备校验" else " · 离线写入设备档案")
-            },
-            fontSize = COUITheme.textStyles.bodyXS.fontSize, color = COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        CouiTextField(
-            value = input, onValueChange = { input = it; error = null },
-            label = if (level == 9) "点分十进制密码" else "密码", singleLine = true,
-            enabled = !busy && !confirmingClear, isError = error != null,
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        )
-        error?.let {
-            CouiText(it, fontSize = 10.5.sp, color = COUITheme.colorScheme.error,
-                modifier = Modifier.padding(top = 5.dp))
+    fun clearRememberedPassword() {
+        if (busy) return
+        busy = true
+        try {
+            if (address == MockBms.savedAddress) io.github.lswlc33.maibms.data.Bms.repository.forgetPassword(level)
+            else AppStore.removePassword(address, level)
+            onDismiss()
+        } catch (e: Exception) {
+            error = "清除失败 · 请重试"
+            confirmingClear = false
+        } finally {
+            busy = false
         }
+    }
+
+    fun savePassword() {
+        if (busy) return
+        val pw = input.trim()
+        val bad = io.github.lswlc33.maibms.protocol.PasswordCodec.validate(level, pw)
+        if (bad != null) { error = bad; return }
+        // 在 launch 前置 busy，连续点击不能发出两次校验。
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val repo = io.github.lswlc33.maibms.data.Bms.repository
+                val stillSessionDevice = address == MockBms.savedAddress
+                val stillConnected = repo.linkState.value == io.github.lswlc33.maibms.transport.LinkState.Connected
+                if (stillConnected && stillSessionDevice) {
+                    val lv = repo.auth(level, pw)
+                    if (lv >= level && lv > 0) onDismiss()
+                    else error = "校验未通过或设备未应答 · 未保存，请检查连接与密码后重试"
+                } else {
+                    if (stillSessionDevice) repo.savePassword(level, pw)
+                    else AppStore.savePassword(address, level, pw)
+                    onDismiss()
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                error = "设备校验超时 · 未保存，请检查连接后重试"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "校验或保存失败（连接/设备异常）· 请重试，不代表密码错误"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    BoundedSettingsDialog(
+        onDismiss = { if (!busy) onDismiss() },
+        actions = {
+            if (confirmingClear) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction("保留", enabled = !busy, onClick = { confirmingClear = false }),
+                    positive = null,
+                    neutral = DialogButtonBarAction("确认清除", enabled = !busy, onClick = ::clearRememberedPassword),
+                )
+            } else {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction("取消", enabled = !busy, onClick = onDismiss),
+                    positive = DialogButtonBarAction(
+                        if (busy) "处理中…" else if (connected && sessionDevice) "保存并校验" else "保存",
+                        enabled = input.isNotBlank() && !busy,
+                        recommended = true,
+                        onClick = ::savePassword,
+                    ),
+                    neutral = if (existing == null) null else DialogButtonBarAction(
+                        "清除",
+                        enabled = !busy,
+                        onClick = { confirmingClear = true; error = null },
+                    ),
+                )
+            }
+        },
+    ) {
+        CouiText(
+            if (confirmingClear) "清除已记住的密码？" else passwordGroupTitle(level),
+            fontSize = COUITheme.textStyles.headlineXS.fontSize,
+            fontWeight = FontWeight.Bold,
+            color = COUITheme.colorScheme.labelPrimary,
+        )
         if (confirmingClear) {
-            CouiText("清除本机记住的 $level 级密码？不会修改设备密码，自动升权将不再使用它。",
-                fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.padding(top = 10.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                CouiTextButton(
-                    text = "保留",
-                    enabled = !busy,
-                    onClick = { confirmingClear = false },
-                    colors = CouiButtonDefaults.textButtonColorsBorderless(),
-                )
-                CouiTextButton(
-                    text = "确认清除",
-                    enabled = !busy,
-                    colors = CouiButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.error),
-                    onClick = {
-                        if (busy) return@CouiTextButton
-                        busy = true
-                        try {
-                            if (address == MockBms.savedAddress) io.github.lswlc33.maibms.data.Bms.repository.forgetPassword(level)
-                            else AppStore.removePassword(address, level)
-                            onDismiss()
-                        } catch (e: Exception) {
-                            error = "清除失败 · 请重试"
-                            confirmingClear = false
-                        } finally {
-                            busy = false
-                        }
-                    },
-                )
-            }
+            CouiText(
+                "只移除此设备档案中的${passwordGroupTitle(level)}，不会修改设备密码。自动校验将不再使用它。",
+                fontSize = COUITheme.textStyles.bodyS.fontSize,
+                color = COUITheme.colorScheme.labelSecondary,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         } else {
-            // 按钮分行，窄屏/大字号也不把保存挤到窗口外。
-            if (existing != null) {
-                CouiTextButton(
-                    text = "清除已记住的密码",
-                    enabled = !busy,
-                    onClick = { confirmingClear = true; error = null },
-                    colors = CouiButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.error),
+            CouiText(
+                if (connected && sessionDevice) "保存时向当前设备校验，通过后记住密码。" else "离线保存到此设备的本地档案，连接后再校验。",
+                fontSize = COUITheme.textStyles.bodyS.fontSize,
+                color = COUITheme.colorScheme.labelSecondary,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            CouiText(
+                if (level == 9) "输入 12 段数字，以英文句点分隔，每段为 0–255。" else "输入设备提供的密码，最多 ${io.github.lswlc33.maibms.protocol.ParamTable.slotLen(level)} 个字符。",
+                fontSize = COUITheme.textStyles.bodyS.fontSize,
+                color = COUITheme.colorScheme.labelSecondary,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            CouiTextField(
+                value = input, onValueChange = { input = it; error = null },
+                label = if (level == 9) "点分十进制密码" else "密码", singleLine = true,
+                enabled = !busy, isError = error != null,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            )
+            ExpandableGroupHeader(
+                title = "高级信息",
+                expanded = showAdvancedInfo,
+                onExpandedChange = { showAdvancedInfo = it },
+                enabled = !busy,
+            )
+            ExpandableGroupContent(expanded = showAdvancedInfo) {
+                CouiText(
+                    "对应设备 $level 级权限 · 密码长度 ${io.github.lswlc33.maibms.protocol.ParamTable.slotLen(level)} 字节",
+                    fontSize = COUITheme.textStyles.bodyS.fontSize,
+                    color = COUITheme.colorScheme.labelSecondary,
                 )
             }
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
-                CouiTextButton(
-                    text = "取消",
-                    enabled = !busy,
-                    onClick = onDismiss,
-                    colors = CouiButtonDefaults.textButtonColorsBorderless(),
-                )
-                Spacer(Modifier.width(4.dp))
-                CouiButton(
-                    enabled = input.isNotBlank() && !busy,
-                    colors = CouiButtonDefaults.buttonColorsPrimary(),
-                    onClick = {
-                        if (busy) return@CouiButton
-                        val pw = input.trim()
-                        val bad = io.github.lswlc33.maibms.protocol.PasswordCodec.validate(level, pw)
-                        if (bad != null) { error = bad; return@CouiButton }
-                        // 在 launch 前置 busy，连续点击不能发出两次校验。
-                        busy = true
-                        error = null
-                        scope.launch {
-                            try {
-                                val repo = io.github.lswlc33.maibms.data.Bms.repository
-                                val stillSessionDevice = address == MockBms.savedAddress
-                                val stillConnected = repo.linkState.value == io.github.lswlc33.maibms.transport.LinkState.Connected
-                                if (stillConnected && stillSessionDevice) {
-                                    val lv = repo.auth(level, pw)
-                                    if (lv >= level && lv > 0) onDismiss()
-                                    else error = "校验未通过或设备未应答 · 未保存，请检查连接与密码后重试"
-                                } else {
-                                    if (stillSessionDevice) repo.savePassword(level, pw)
-                                    else AppStore.savePassword(address, level, pw)
-                                    onDismiss()
-                                }
-                            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                                error = "设备校验超时 · 未保存，请检查连接后重试"
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = "校验或保存失败（连接/设备异常）· 请重试，不代表密码错误"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                ) { CouiText(if (busy) "处理中…" else if (connected && sessionDevice) "保存并校验" else "保存") }
-            }
+        }
+        error?.let {
+            CouiText(it, fontSize = COUITheme.textStyles.bodyS.fontSize, color = COUITheme.colorScheme.error,
+                modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
 
-/** 这些设置/档案弹窗共享有限视口；IME 出现后内容和末尾按钮都可滚动到达。 */
+/** 共享 COUI 材质面板；正文有界滚动，操作栏固定可达，既有档案弹窗调用保持兼容。 */
 @Composable
-internal fun BoundedSettingsDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    OverlayDialog(
+internal fun BoundedSettingsDialog(
+    onDismiss: () -> Unit,
+    actions: @Composable () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    AppBottomSheet(
         show = true,
         onDismissRequest = onDismiss,
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().imePadding().padding(vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                    .heightIn(max = minOf(maxHeight, 560.dp))
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(COUITheme.colorScheme.cardBackground)
-                    .verticalScroll(rememberScrollState()).padding(18.dp),
-                content = content,
-            )
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = minOf(maxHeight, 560.dp))) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+                actions()
+            }
         }
     }
 }
@@ -804,48 +924,46 @@ fun DeveloperScreen(onBack: () -> Unit) {
     val entries by io.github.lswlc33.maibms.data.BmsLog.entries.collectAsState()
     val minLevel by io.github.lswlc33.maibms.data.BmsLog.minLevel.collectAsState()
     var actionNote by remember { mutableStateOf<String?>(null) }
+    var confirmClearLog by remember { mutableStateOf(false) }
     LaunchedEffect(actionNote) {
         if (actionNote != null) { kotlinx.coroutines.delay(2000); actionNote = null }
     }
-    ScreenScaffold(title = "开发者", onBack = onBack) {
+    ScreenScaffold(title = "开发者与诊断", onBack = onBack) {
+        SettingsCouiSection("诊断说明") {
+            settingsBasic(
+                "diagnostic-intro", "连接与日志诊断",
+                summary = "此页面用于排查连接问题，保留原始报文、寄存器和技术标识。更改选项前请确认用途；只读探测不会修改设备。",
+            )
+        }
         // 链路统计：轮询往返耗时/成功率/丢帧数。此前整个应用没有任何性能度量，
         // 「换档位/换通道之后是好了还是坏了」只能靠感觉——这一块就是那把尺子
         val pollStats by io.github.lswlc33.maibms.data.LinkStats.poll.collectAsState()
         val dropped by io.github.lswlc33.maibms.data.LinkStats.droppedFrames.collectAsState()
         // 之前这一块是旧组件 SectionCard + SectionHeader + 手写 SettingRow，与下面的 COUI 分区两种写法并存；
         // 统一成 SettingsCouiSection + CardListGroup 里的 BasicComponent 行，行高/内距/分隔线交给库
-        SettingsCouiSection("链路统计", tail = "最近 60 拍") {
+        SettingsCouiSection("链路统计", tail = "最近 60 次轮询") {
             val st = pollStats
             if (st == null || st.samples == 0) {
-                item(key = "linkstats-empty") {
-                    CouiText("还没有轮询样本（连上设备后开始统计）",
-                        fontSize = COUITheme.textStyles.bodyS.fontSize,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                }
+                settingsBasic("linkstats-empty", "暂无轮询样本", summary = "连接设备后开始统计")
             } else {
-                settingsBasic("roundtrip", "往返耗时", summary = "平均 ${st.avgMs}ms · 最大 ${st.maxMs}ms")
-                settingsBasic("okrate", "应答成功率", summary = "${st.okPercent}%（${st.ok}/${st.samples} 拍）")
-                settingsBasic("totalpolls", "累计轮询", summary = "${st.totalPolls} 拍")
+                settingsBasic("roundtrip", "往返耗时", summary = "平均 ${st.avgMs} ms · 最大 ${st.maxMs} ms")
+                settingsBasic("okrate", "应答成功率", summary = "${st.okPercent}%（${st.ok}/${st.samples} 次）")
+                settingsBasic("totalpolls", "累计轮询", summary = "${st.totalPolls} 次")
             }
             // 丢帧是"采集线程卡住"的唯一直接证据：非 0 就该查（此前这个返回值被直接扔掉）
             settingsBasic(
                 "dropped", "丢弃的通知帧",
                 summary = if (dropped == 0) "0" else "$dropped（缓冲写满）",
             )
-            item(key = "linkstats-note") {
-                CouiText(
-                    "往返耗时只统计收到应答的拍；每拍超时是常态（设备忙/信号抖动），持续低于一半才说明该降档或换通道。" +
-                        "丢弃的通知帧非 0 说明采集跟不上（开发者页日志本身也可能拖慢它）。",
-                    fontSize = COUITheme.textStyles.caption.fontSize,
-                    color = COUITheme.colorScheme.labelSecondary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+            settingsBasic(
+                "linkstats-note", "如何读这些数据",
+                summary = "耗时只统计已收到应答的轮询。设备忙或信号波动可能导致超时；成功率持续低于一半时，可尝试增大轮询间隔或切换通道。" +
+                    "丢弃帧非 0 表示采集未及时处理，帧级日志也可能增加负担。",
+            )
         }
         // 轮询频率三档：300 数据最跟手（弱信号下可能丢帧）/ 600 默认 / 900 更稳更省电
         var poll by remember { mutableStateOf(AppStore.pollIntervalMs) }
-        SettingsCouiSection("轮询频率", tail = "默认 600ms") {
+        SettingsCouiSection("轮询频率", tail = "默认 600 ms") {
             // 三档铺成三行 radio 太占屏，改成一档一步的滑杆；档位说明并进 summary
             item(key = "poll-interval") {
                 val idx = POLL_INTERVAL_PRESETS_MS.indices.minByOrNull { abs(POLL_INTERVAL_PRESETS_MS[it] - poll) } ?: 1
@@ -856,17 +974,18 @@ fun DeveloperScreen(onBack: () -> Unit) {
                         if (ms != poll) { poll = ms; AppStore.pollIntervalMs = ms }
                     },
                     title = "轮询间隔",
-                    summary = "300ms 数据更跟手（弱信号下可能丢帧）；900ms 更稳更省电",
-                    valueText = "${POLL_INTERVAL_PRESETS_MS[idx]}ms",
+                    summary = "300 ms 更新更及时，弱信号下可能丢帧；900 ms 更稳定、更省电",
+                    valueText = "${POLL_INTERVAL_PRESETS_MS[idx]} ms",
                     valueRange = 0f..POLL_INTERVAL_PRESETS_MS.lastIndex.toFloat(),
                     steps = POLL_INTERVAL_PRESETS_MS.size - 2,
                 )
             }
         }
-        SettingsCouiSection {
+        SettingsCouiSection("日志选项") {
             item(key = "frame-log") {
                 SwitchPreference(
-                    title = "帧级日志（TX/RX 报文）",
+                    title = "记录收发报文",
+                    summary = "保存 TX/RX 原始帧用于诊断，可能增加处理开销",
                     checked = logOn,
                     onCheckedChange = {
                         io.github.lswlc33.maibms.data.BmsLog.frameLogOn.value = it
@@ -876,16 +995,16 @@ fun DeveloperScreen(onBack: () -> Unit) {
             }
             // 原来是自绘「⌃/⌄」箭头 + 行内展开 4 条 radio；改成库里的下拉，行尾自动显示当前值
             val displayLevels = listOf(
-                "全部（含帧）" to io.github.lswlc33.maibms.data.BmsLog.Level.DEBUG,
-                "普通+" to io.github.lswlc33.maibms.data.BmsLog.Level.INFO,
-                "仅警告+" to io.github.lswlc33.maibms.data.BmsLog.Level.WARN,
+                "全部（含调试）" to io.github.lswlc33.maibms.data.BmsLog.Level.DEBUG,
+                "信息及以上" to io.github.lswlc33.maibms.data.BmsLog.Level.INFO,
+                "警告及以上" to io.github.lswlc33.maibms.data.BmsLog.Level.WARN,
                 "仅错误" to io.github.lswlc33.maibms.data.BmsLog.Level.ERROR,
             )
             item(key = "display-level") {
                 OverlayDropdownPreference(
                     items = displayLevels.map { it.first },
                     selectedIndex = displayLevels.indexOfFirst { it.second == minLevel }.coerceAtLeast(0),
-                    title = "显示级别",
+                    title = "日志显示级别",
                     onSelectedIndexChange = { i ->
                         val lv = displayLevels[i].second
                         io.github.lswlc33.maibms.data.BmsLog.minLevel.value = lv
@@ -900,10 +1019,10 @@ fun DeveloperScreen(onBack: () -> Unit) {
             var probing by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
             SettingsCouiSection("电量计调试", tail = "只读") {
-                settingsArrow(
+                settingsBasic(
                     key = "meter-register-probe",
-                    title = "陆行寄存器探测",
-                    summary = if (probing) "探测中…" else "约 22 秒",
+                    title = "探测陆行寄存器",
+                    summary = if (probing) "正在只读扫描…" else "只读扫描约 22 秒，结果写入日志",
                     enabled = !probing,
                     onClick = {
                         if (!probing) {
@@ -920,7 +1039,7 @@ fun DeveloperScreen(onBack: () -> Unit) {
                 item(key = "meter-probe-details") {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         CouiText("连上陆行电量计（EM2APP）后使用：依次扫描从机号与寄存器地址，结果写入日志（tag=PROBE），不会写设备。",
-                            fontSize = 9.5.sp, color = COUITheme.colorScheme.labelSecondary,
+                            fontSize = COUITheme.textStyles.bodyS.fontSize, color = COUITheme.colorScheme.labelSecondary,
                             modifier = Modifier.padding(top = 6.dp))
                         // 蓝宝匹配码：官方默认 06 06 06 06 06 06；改过的话必须填对，否则读不到数据
                         var secret by remember { mutableStateOf(io.github.lswlc33.maibms.data.Bms.repository.meterSecretFor()) }
@@ -928,9 +1047,15 @@ fun DeveloperScreen(onBack: () -> Unit) {
                         CouiTextField(
                             value = secret,
                             onValueChange = { secret = it; secretSaved = false },
-                            label = "蓝宝匹配码（6 位数字 / 12 位十六进制）",
+                            label = "蓝宝匹配码",
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        )
+                        CouiText(
+                            "支持 6 位数字或 12 位十六进制数；仅保存到当前设备档案，下次连接生效。",
+                            fontSize = COUITheme.textStyles.bodyS.fontSize,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
                             CouiButton(
@@ -955,16 +1080,14 @@ fun DeveloperScreen(onBack: () -> Unit) {
             if (copied) { kotlinx.coroutines.delay(1600); copied = false }
         }
         val export = rememberLogExporter()
-        SettingsCouiSection {
-            settingsArrow(
+        SettingsCouiSection("日志操作") {
+            settingsBasic(
                 key = "clear-log",
                 title = "清空日志",
-                onClick = {
-                    io.github.lswlc33.maibms.data.BmsLog.clear()
-                    actionNote = "日志已清空"
-                },
+                summary = "删除本机保存的全部日志",
+                onClick = { confirmClearLog = true },
             )
-            settingsArrow(
+            settingsBasic(
                 key = "copy-log",
                 title = "复制日志",
                 summary = when {
@@ -979,10 +1102,10 @@ fun DeveloperScreen(onBack: () -> Unit) {
                     }
                 },
             )
-            settingsArrow(
+            settingsBasic(
                 key = "export-log",
                 title = "导出日志文件",
-                summary = "txt",
+                summary = "导出完整文本记录",
                 onClick = {
                     val path = export(io.github.lswlc33.maibms.data.BmsLog.exportText())
                     actionNote = if (path != null) "已导出：$path" else "导出失败"
@@ -991,34 +1114,62 @@ fun DeveloperScreen(onBack: () -> Unit) {
             )
             actionNote?.let { message ->
                 item(key = "log-action-note") {
-                    CouiText(message, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace,
+                    CouiText(message, fontSize = COUITheme.textStyles.bodyS.fontSize, fontFamily = FontFamily.Monospace,
                         color = COUITheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
             }
         }
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                // 原来是写死的深色终端底（0xFF0C100F），浅色主题下变成一块黑砖：改用 COUI 的 container4
-                .background(COUITheme.colorScheme.container4).padding(11.dp)
-        ) {
-            val shown = entries.filter { it.level.ordinal >= minLevel.ordinal }
-            if (shown.isEmpty()) {
-                CouiText(
-                    "（暂无记录：连接设备后此处显示收发帧与操作记录）",
-                    fontSize = COUITheme.textStyles.caption.fontSize, fontFamily = FontFamily.Monospace,
-                    color = COUITheme.colorScheme.labelSecondary,
-                    modifier = Modifier.padding(vertical = 1.dp)
-                )
+        SettingsCouiSection("诊断日志") {
+            item(key = "diagnostic-log") {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    val shown = entries.filter { it.level.ordinal >= minLevel.ordinal }
+                    if (shown.isEmpty()) {
+                        CouiText(
+                            if (entries.isEmpty()) "暂无记录，连接设备后显示收发帧与操作记录。" else "当前显示级别没有记录，可切换日志显示级别查看。",
+                            fontSize = COUITheme.textStyles.bodyS.fontSize,
+                            color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                    shown.forEach { e ->
+                        // 日志跨会话保留，继续显示墙钟时间和完整诊断原文。
+                        val clock = io.github.lswlc33.maibms.data.formatTimeOfDay(e.atMs)
+                        CouiText(
+                            "$clock " + e.render(),
+                            fontSize = COUITheme.textStyles.caption.fontSize, fontFamily = FontFamily.Monospace,
+                            color = levelColor(e.level),
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
+                }
             }
-            shown.forEach { e ->
-                // 墙钟时间：日志跨会话保留（按天文件、最多 3 天），相对毫秒已无法对齐两次启动
-                val clock = io.github.lswlc33.maibms.data.formatTimeOfDay(e.atMs)
+        }
+        if (confirmClearLog) {
+            BoundedSettingsDialog(
+                onDismiss = { confirmClearLog = false },
+                actions = {
+                    DialogButtonBar(
+                        negative = DialogButtonBarAction("取消", onClick = { confirmClearLog = false }),
+                        positive = null,
+                        neutral = DialogButtonBarAction("清空日志", onClick = {
+                            io.github.lswlc33.maibms.data.BmsLog.clear()
+                            confirmClearLog = false
+                            actionNote = "日志已清空"
+                        }),
+                    )
+                },
+            ) {
                 CouiText(
-                    "$clock " + e.render(),
-                    fontSize = COUITheme.textStyles.caption.fontSize, fontFamily = FontFamily.Monospace,
-                    color = levelColor(e.level),
-                    modifier = Modifier.padding(vertical = 1.dp)
+                    "清空全部日志？",
+                    fontSize = COUITheme.textStyles.headlineXS.fontSize,
+                    fontWeight = FontWeight.Bold,
+                    color = COUITheme.colorScheme.labelPrimary,
+                )
+                CouiText(
+                    "将删除本机保存的日志文件和当前记录，无法撤销。需要保留时，请先复制或导出；不会修改设备。",
+                    fontSize = COUITheme.textStyles.bodyS.fontSize,
+                    color = COUITheme.colorScheme.labelSecondary,
+                    modifier = Modifier.padding(top = 8.dp),
                 )
             }
         }

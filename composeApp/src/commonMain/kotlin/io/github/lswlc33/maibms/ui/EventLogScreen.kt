@@ -76,7 +76,7 @@ fun EventLogScreen(
 
     CouiPageScaffold(
         title = "设备日志",
-        subtitle = "设备内保存的历史事件与保护动作次数 · 读到一条就长一条",
+        subtitle = "设备历史事件",
         onBack = onBack,
         topBarStyle = CouiTopBarStyle.Small,
         wide = isWideWindow(),
@@ -102,7 +102,6 @@ fun EventLogScreen(
         val pagePadding = page.contentPadding
         LazyColumn(
             modifier = Modifier.fillMaxSize().couiPageScroll(page),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
             contentPadding = PaddingValues(
                 start = pagePadding.calculateLeftPadding(layoutDirection) + 12.dp,
                 top = pagePadding.calculateTopPadding(),
@@ -154,7 +153,7 @@ fun EventLogScreen(
                                 )
                             } else {
                                 CouiText(
-                                    "时间：≥2020 年按日期显示；否则按设备运行时长显示（固件两种都有，见 docs/08）",
+                                    "事件时间按设备记录显示：日期，或本次运行时长。",
                                     fontSize = 9.5.sp, color = COUITheme.colorScheme.labelSecondary,
                                     modifier = Modifier.padding(bottom = 2.dp),
                                 )
@@ -205,7 +204,11 @@ private fun EventLogRow(rec: EventLogRecord) {
         else -> COUITheme.colorScheme.labelTertiary
     }
     Card(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
             Spacer(Modifier.width(7.dp))
             CouiText(
@@ -216,18 +219,21 @@ private fun EventLogRow(rec: EventLogRecord) {
             CouiText(
                 rec.eventName, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
                 color = COUITheme.colorScheme.labelPrimary, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             CouiText(
-                rec.timeText, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace,
+                rec.timeText, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
                 color = COUITheme.colorScheme.labelSecondary,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
         if (rec.items.isNotEmpty()) {
             CouiText(
                 rec.items.joinToString(" · ") { "${it.name} ${it.value}" },
                 fontSize = 10.5.sp, color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.padding(top = 4.dp, start = 14.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
+        }
         }
     }
 }
