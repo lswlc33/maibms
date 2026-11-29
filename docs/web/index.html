@@ -16,7 +16,7 @@
     · Maibms.connect() 等 —— 动作
   换主题就是换这套 HTML/CSS/JS；协议与 BLE 只有一份。
 -->
-<link rel="stylesheet" href="theme-default.css?v=3ca15ad2cc">
+<link rel="stylesheet" href="theme-default.css?v=e6438c91ff">
 </head>
 <body>
 <div id="app">
@@ -31,14 +31,14 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <!-- 数据层：BLE + 协议 + 状态（Kotlin/JS 编译产物） -->
-<script src="maibms-host.js?v=3ca15ad2cc"></script>
-<script src="../maibms-data.js?v=3ca15ad2cc"></script>
+<script src="maibms-host.js?v=e6438c91ff"></script>
+<script src="../maibms-data.js?v=e6438c91ff"></script>
 <script>
 /* 启动数据层：bundle 以 UMD 输出，main() 不会自动跑，必须显式调用（幂等） */
 if (window.MaibmsBoot) window.MaibmsBoot();
 </script>
 <!-- 主题逻辑 -->
-<script src="board-ui.js?v=3ca15ad2cc"></script>
-<script src="theme-default.js?v=3ca15ad2cc"></script>
+<script src="board-ui.js?v=e6438c91ff"></script>
+<script src="theme-default.js?v=e6438c91ff"></script>
 </body>
 </html>
