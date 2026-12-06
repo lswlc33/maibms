@@ -79,6 +79,8 @@ enum class BleChannel(
         "8EC90001-F315-4F60-9FB8-838830DAEA50", "8EC90002-F315-4F60-9FB8-838830DAEA50", serviceUuid = "FEE9",
     ),
     Jbd("jbd", "嘉佰达通道", "ff02发-ff01收", "FF02", "FF01", serviceUuid = "FF00"),
+    /** 国轩包只证明 726E 服务，特征值按可写/可通知属性探测。 */
+    Guoxuan("guoxuan", "国轩兼容通道", "726E按属性探测", "", "", serviceUuid = "726E", discoverByProperties = true),
     JbdFfe0("jbd-ffe0", "嘉佰达串口模块", "ffe1收发", "FFE1", "FFE1"),
     Jikong("jikong", "极空通道", "ffe1收发", "FFE1", "FFE1"),
     Yadi(

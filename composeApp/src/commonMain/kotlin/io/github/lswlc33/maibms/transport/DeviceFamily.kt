@@ -29,6 +29,8 @@ enum class DeviceFamily(
     Ant("蚂蚁保护板", DeviceKind.Board, listOf("ANT")),
     YanYang("彦阳保护板", DeviceKind.Board, listOf("YYBMS", "YY-", "彦阳")),
     Jbd("嘉佰达保护板", DeviceKind.Board, listOf("JBD", "SP", "DB", "嘉佰达")),
+    // No direct Guoxuan frame evidence; keep this boundary read-only and JBD-compatible only.
+    Guoxuan("国轩保护板", DeviceKind.Board, listOf("国轩", "GOTION", "GUOXUAN")),
     Jikong("极空保护板", DeviceKind.Board, listOf("JK-", "JK_", "极空")),
     Yadi("亚迪智电", DeviceKind.Board, listOf("亚迪智电")),
     Xingheng("星恒星蓝", DeviceKind.Board, listOf("星恒星蓝", "星恒", "XINGHENG")),
@@ -46,6 +48,7 @@ enum class DeviceFamily(
     /** 识别品牌与已实现直连协议分开，尚无协议的设备不能落入 ANT 读取/控制。 */
     val supportsDirectConnection: Boolean get() = this !in listOf(Xingheng, Zhiba, Shanchong, Xiaoha)
     val connectionSupportHint: String? get() = when (this) {
+        Guoxuan -> "国轩暂无独立帧证据，按严格 JBD 兼容只读探测；收到有效实时数据后才确认连接"
         Xiaoha -> "小哈目前仅能从 HBB…SOCxxx 广播名读取电量，尚未确认直连协议；扫描页可查看电量"
         Xingheng -> "星恒星蓝尚无已确认的蓝牙直连协议；已发现的一线通协议不能直接用于 BLE"
         Zhiba -> "智霸锂电尚缺已确认的蓝牙协议，暂不发送读取或控制命令"
@@ -56,6 +59,7 @@ enum class DeviceFamily(
     /** 广播名可以被改，扫描服务与手动板型选择共同兜底。 */
     val serviceUuids: List<String> get() = when (this) {
         Jbd -> listOf("FF00", "FFE0")
+        Guoxuan -> listOf("726E", "FF00", "FFE0")
         YanYang -> listOf("FFE0", "FEE9")
         Yadi -> listOf("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
         Mingtang -> listOf("FA00")

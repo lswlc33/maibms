@@ -60,6 +60,14 @@ data class DeviceCapabilities(
             cycleCapacity = false, cycleCount = true,
         )
 
+        /** 国轩：JBD 定制兼容假设，先保持严格只读能力边界。 */
+        val Guoxuan = DeviceCapabilities(
+            permission = false, controlCharge = false, controlDischarge = false,
+            controlBalance = false, maxCells = 32, extTimes = false, readOnly = true,
+            antDetails = false, runtime = false, cycleCapacity = false,
+            cycleCount = true, stateOfHealth = false, settings = false
+        )
+
         val Jbd = DeviceCapabilities(
             permission = false, controlCharge = false, controlDischarge = false,
             controlBalance = false, maxCells = 32, extTimes = false, readOnly = true,
@@ -115,6 +123,7 @@ data class DeviceCapabilities(
         fun forFamily(f: DeviceFamily): DeviceCapabilities = when (f) {
             DeviceFamily.YanYang -> YanYang
             DeviceFamily.Jbd -> Jbd
+            DeviceFamily.Guoxuan -> Guoxuan
             DeviceFamily.Jikong -> Jikong
             DeviceFamily.Yadi -> Yadi
             DeviceFamily.Mingtang -> Mingtang

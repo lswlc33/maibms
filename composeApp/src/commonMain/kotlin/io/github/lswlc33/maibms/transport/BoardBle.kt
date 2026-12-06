@@ -10,6 +10,7 @@ fun sameBleUuid(a: String, b: String): Boolean = bleUuid(a) == bleUuid(b)
 fun boardBleChannels(family: DeviceFamily): List<BleChannel> = when (family) {
     DeviceFamily.YanYang -> listOf(BleChannel.YanYang, BleChannel.YanYangFee9, BleChannel.YanYangFee9Uart, BleChannel.YanYangFfe1)
     DeviceFamily.Jbd -> listOf(BleChannel.Jbd, BleChannel.JbdFfe0)
+    DeviceFamily.Guoxuan -> listOf(BleChannel.Guoxuan, BleChannel.Jbd, BleChannel.JbdFfe0)
     DeviceFamily.Jikong -> listOf(BleChannel.Jikong)
     DeviceFamily.Yadi -> listOf(BleChannel.Yadi)
     DeviceFamily.Mingtang -> listOf(BleChannel.Mingtang)

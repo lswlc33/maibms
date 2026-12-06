@@ -29,6 +29,7 @@ internal class BoardConnectionProbe(family: DeviceFamily, password: String?, mac
 
 internal fun boardConnectionHint(family: DeviceFamily, detail: String? = null): String {
     val help = when (family) {
+        DeviceFamily.Guoxuan -> "请确认选择了国轩板型、关闭原厂 App；当前按严格 JBD 兼容协议只读探测，需收到校验正确的实时数据才确认兼容"
         DeviceFamily.Jbd -> "请确认选择了嘉佰达板型、关闭原厂 App；需要配对的模块请完成系统配对，旧密码模块可在只读参数中填写已有密码和真实 MAC"
         DeviceFamily.Jikong -> "请确认选择了极空板型并关闭原厂 App；支持 JK02 / JK04，实际字段按设备区分"
         DeviceFamily.Yadi -> "请确认是 FD 系列亚迪设备并关闭原厂小程序；需要 Nordic UART 服务和校验正确的 F403 读数"

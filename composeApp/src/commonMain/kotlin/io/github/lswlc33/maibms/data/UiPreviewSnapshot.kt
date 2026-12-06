@@ -30,7 +30,7 @@ object UiPreview {
 
     /** 每个有名家族各一项；示例值按已实现的 decoder 字段构造，并非真机实录。 */
     val presets: List<UiPreviewPreset> by lazy {
-        listOf(antPreset(), yanYangPreset(), jbdPreset(), jikongPreset(), yadiPreset(),
+        listOf(antPreset(), yanYangPreset(), jbdPreset(), guoxuanPreset(), jikongPreset(), yadiPreset(),
             discoveryPreset(-106, "xingheng", "星恒星蓝 · 仅品牌识别", DeviceFamily.Xingheng), mingtangPreset(),
             discoveryPreset(-108, "zhiba", "智霸锂电 · 仅品牌识别", DeviceFamily.Zhiba),
             discoveryPreset(-109, "shanchong", "闪充智行 · 仅品牌识别", DeviceFamily.Shanchong),
@@ -91,6 +91,19 @@ object UiPreview {
             settings = listOf(BoardSetting("jbd.model", "设备型号", "SP16S"), BoardSetting("jbd.cellCount", "电芯串数", "16"),
                 BoardSetting("jbd.nominalCapacity", "额定容量", "40.00", "Ah", "容量信息"),
                 BoardSetting("jbd.cycles", "循环次数", "66", "次", "容量信息")),
+        ))
+    }
+
+    private fun guoxuanPreset(): UiPreviewPreset {
+        val cells = cellVoltages(16, 3890)
+        val voltage = packVoltage(cells)
+        return boardPreset(-114, "guoxuan", "国轩 · JBD 兼容 · 75%", DeviceFamily.Guoxuan, BoardReading(
+            totalVoltage = voltage, current = -3.2, power = (voltage * -3.2).roundToInt(),
+            soc = 75, totalCapAh = 40.0, remainCapAh = 30.0, cycles = 28,
+            battState = "放电", chMos = true, disMos = true, balancing = false, balanceBits = 0, cells = cells,
+            temps = listOf("T1" to 29.0, "T2" to 30.0), protectPairs = emptyList(), alarmPairs = emptyList(),
+            statePairs = listOf(0 to "充电 MOS 导通", 1 to "放电 MOS 导通"),
+            identity = mapOf("protocol" to "JBD-compatible DD A5", "model" to "GOTION-PREVIEW", "cellCount" to "16", "temperatureCount" to "2")
         ))
     }
 

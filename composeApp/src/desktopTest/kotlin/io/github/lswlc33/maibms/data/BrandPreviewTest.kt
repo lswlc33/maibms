@@ -15,9 +15,9 @@ class BrandPreviewTest {
     @Test fun everyNamedFamilyHasExactlyOnePresetWithExplicitCapabilitiesAndUniqueIdentity() {
         val expected = DeviceFamily.values().filterNot { it == DeviceFamily.Unknown }.toSet()
         val presets = UiPreview.presets
-        assertEquals(12, presets.size)
+        assertEquals(expected.size, presets.size)
         assertEquals(expected, presets.map { it.family }.toSet())
-        assertEquals(8, presets.count { it.family.supportsDirectConnection })
+        assertEquals(9, presets.count { it.family.supportsDirectConnection })
         assertEquals(4, presets.count { !it.family.supportsDirectConnection })
         assertEquals(presets.size, presets.map { it.key }.toSet().size)
         assertEquals(presets.size, presets.map { it.label }.toSet().size)

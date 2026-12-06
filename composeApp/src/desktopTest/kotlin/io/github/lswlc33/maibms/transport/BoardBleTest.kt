@@ -30,12 +30,15 @@ class BoardBleTest {
         assertNull(advertisedFamily("CJ01-EM02", listOf("FFE0")))
         assertNull(advertisedFamily("headphones", emptyList()))
         assertEquals(listOf("FF00", "FFE0"), DeviceFamily.Jbd.serviceUuids)
+        assertEquals(listOf("726E", "FF00", "FFE0"), DeviceFamily.Guoxuan.serviceUuids)
+        assertTrue(BleChannel.Guoxuan.discoverByProperties)
+        assertTrue(BleChannel.Guoxuan in boardBleChannels(DeviceFamily.Guoxuan))
         assertTrue(sameBleUuid("ffe1", "0000ffe1-0000-1000-8000-00805f9b34fb"))
         assertEquals("D44BC439-ABFD-45A2-B575-925416129600", bleUuid(BleChannel.YanYangFee9.writeUuid))
     }
 
     @Test fun newBoardsOnlyHaveTheirOwnChannelsAndSafeProbes() {
-        for (family in listOf(DeviceFamily.Jbd, DeviceFamily.YanYang, DeviceFamily.Jikong, DeviceFamily.Yadi, DeviceFamily.Mingtang)) {
+        for (family in listOf(DeviceFamily.Jbd, DeviceFamily.Guoxuan, DeviceFamily.YanYang, DeviceFamily.Jikong, DeviceFamily.Yadi, DeviceFamily.Mingtang)) {
             assertTrue(boardBleChannels(family).isNotEmpty())
             assertTrue(boardBleChannels(family).none { it == BleChannel.BackupA || it == BleChannel.BackupB })
             assertTrue(isSafeBoardRead(family, boardProbeRequest(family)!!))

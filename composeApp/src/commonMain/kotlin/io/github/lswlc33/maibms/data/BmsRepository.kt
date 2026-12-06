@@ -816,7 +816,7 @@ class BmsRepository(
             BmsLog.i("CONN", "目标家族：${family.label}（${family.kind}）")
             meter = MeterProtocol.forFamily(family, AppStore.loadPassword(targetAddr ?: "", 0))
             readOnlyBoard = ReadOnlyBoardProtocol.forFamily(family)
-            if (family == DeviceFamily.Jbd) {
+            if (family == DeviceFamily.Jbd || family == DeviceFamily.Guoxuan) {
                 val access = boardAccessFor(targetAddr)
                 readOnlyBoard?.configureAccess(access.first.takeIf { it.isNotBlank() }, access.second.takeIf { it.isNotBlank() })
                 transport.configureBoardAccess(access.first.takeIf { it.isNotBlank() }, access.second.takeIf { it.isNotBlank() })
@@ -1028,7 +1028,7 @@ class BmsRepository(
 
     /** 凭据仅保存在本机；此入口不会修改模块或保护板的密码。 */
     fun setBoardAccess(password: String, macAddress: String): Boolean = withLock(sessionLock) {
-        if (_currentFamily.value != DeviceFamily.Jbd || previewActive.value) return@withLock false
+        if (_currentFamily.value != DeviceFamily.Jbd && _currentFamily.value != DeviceFamily.Guoxuan || previewActive.value) return@withLock false
         val addr = MockBms.savedAddress ?: return@withLock false
         val mac = macAddress.trim().uppercase()
         if (password.isNotEmpty() && (password.length != 6 || password.any { it.code !in 0x20..0x7E } ||

@@ -123,7 +123,7 @@ fun ReadOnlyBoardSettingsScreen(
                     bottom = maxOf(pagePadding.calculateBottomPadding(), bottomPadding),
                 ),
         ) {
-            if (family == DeviceFamily.Jbd) {
+            if (family == DeviceFamily.Jbd || family == DeviceFamily.Guoxuan) {
                 ReadOnlyCouiCard {
                     item(key = "jbd-access") {
                         ArrowPreference(title = "蓝牙访问", summary = "已有密码登录", enabled = !preview,
@@ -171,7 +171,7 @@ fun ReadOnlyBoardSettingsScreen(
         var mac by remember { mutableStateOf(saved.second) }
         var validation by remember { mutableStateOf<String?>(null) }
         AppModalDialog(
-            title = "嘉佰达蓝牙访问",
+            title = if (family == DeviceFamily.Guoxuan) "国轩蓝牙访问" else "嘉佰达蓝牙访问",
             summary = "仅在本机记住已有凭据，用于连接登录，不改设备密码。若模块要求系统配对，请先在系统蓝牙中完成配对。",
             onDismiss = { accessOpen = false },
             actions = {

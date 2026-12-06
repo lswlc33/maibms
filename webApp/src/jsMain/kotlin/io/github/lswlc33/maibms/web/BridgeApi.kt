@@ -69,7 +69,8 @@ internal fun installActions(api: dynamic) {
         Bms.repository.setBoardAccess(password, mac).also { Bridge.pushState() }
     })
     jsPut(api, "boardAccess", {
-        val saved = if (Bms.repository.currentFamily.value == DeviceFamily.Jbd) Bms.repository.boardAccessFor() else "" to ""
+        val family = Bms.repository.currentFamily.value
+        val saved = if (family == DeviceFamily.Jbd || family == DeviceFamily.Guoxuan) Bms.repository.boardAccessFor() else "" to ""
         ThemeBoardAccessStatus(saved.first.isNotEmpty(), saved.second).toJs(ThemeBoardAccessStatus.serializer())
     })
     jsPut(api, "disconnect", { uiScope.launchRaw { Bms.repository.disconnect() } })

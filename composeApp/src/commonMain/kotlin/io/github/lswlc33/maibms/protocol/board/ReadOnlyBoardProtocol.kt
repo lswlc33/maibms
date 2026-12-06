@@ -72,6 +72,7 @@ interface ReadOnlyBoardProtocol {
         fun forFamily(family: DeviceFamily): ReadOnlyBoardProtocol? = when (family) {
             DeviceFamily.YanYang -> YanYangProtocol()
             DeviceFamily.Jbd -> JbdProtocol()
+            DeviceFamily.Guoxuan -> GuoxuanProtocol()
             DeviceFamily.Jikong -> JikongProtocol()
             DeviceFamily.Yadi -> YadiProtocol()
             DeviceFamily.Mingtang -> MingtangProtocol()
@@ -95,7 +96,7 @@ fun isSafeBoardRead(family: DeviceFamily, frame: ByteArray): Boolean {
                 allowed && Crc16.modbus(frame, 0, 6) == (u8(6) or (u8(7) shl 8))
             }
         }
-        DeviceFamily.Jbd -> if (frame.size >= 5 && u8(0) == 0xFF && u8(1) == 0xAA) {
+        DeviceFamily.Jbd, DeviceFamily.Guoxuan -> if (frame.size >= 5 && u8(0) == 0xFF && u8(1) == 0xAA) {
             val command = u8(2)
             val size = u8(3)
             frame.size == size + 5 &&
@@ -116,7 +117,7 @@ fun isSafeBoardRead(family: DeviceFamily, frame: ByteArray): Boolean {
 }
 
 fun boardFrameForLog(family: DeviceFamily, frame: ByteArray): String {
-    if (family == DeviceFamily.Jbd && frame.size >= 4 && frame[0] == 0xFF.toByte() &&
+    if ((family == DeviceFamily.Jbd || family == DeviceFamily.Guoxuan) && frame.size >= 4 && frame[0] == 0xFF.toByte() &&
         frame[1] == 0xAA.toByte() && (frame[2] == 0x18.toByte() || frame[2] == 0x15.toByte())) {
         val command = (frame[2].toInt() and 255).toString(16).uppercase()
         return "FF AA $command ${frame[3].toInt() and 0xFF} [登录数据已隐藏]"
@@ -127,7 +128,7 @@ fun boardFrameForLog(family: DeviceFamily, frame: ByteArray): String {
 fun boardProbeRequest(family: DeviceFamily): ByteArray? = when (family) {
     DeviceFamily.YanYang -> byteArrayOf(1, 3, 0, 0x3F, 0, 4, 0x74, 5)
     DeviceFamily.Jikong -> JikongProtocol.readFrame(0x97)
-    DeviceFamily.Jbd -> byteArrayOf(0xDD.toByte(), 0xA5.toByte(), 3, 0, 0xFF.toByte(), 0xFD.toByte(), 0x77)
+    DeviceFamily.Jbd, DeviceFamily.Guoxuan -> byteArrayOf(0xDD.toByte(), 0xA5.toByte(), 3, 0, 0xFF.toByte(), 0xFD.toByte(), 0x77)
     DeviceFamily.Yadi -> YadiProtocol.readFrame(0x1000, 60)
     DeviceFamily.Mingtang -> MingtangProtocol.readFrame()
     else -> null

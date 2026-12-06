@@ -22,6 +22,8 @@ class DeviceFamilyTest {
         assertEquals(DeviceFamily.YanYang, DeviceFamily.matchName("YY-NiuM-73A3"))
         assertEquals(DeviceFamily.YanYang, DeviceFamily.matchName("BT37"))
         assertEquals(DeviceFamily.Jbd, DeviceFamily.matchName("JBD-SP04S034"))
+        assertEquals(DeviceFamily.Guoxuan, DeviceFamily.matchName("GOTION-BMS-01"))
+        assertEquals(DeviceFamily.Guoxuan, DeviceFamily.matchName("国轩-01"))
         assertEquals(DeviceFamily.Jbd, DeviceFamily.matchName("SP15S001-P13S-30A"))
         assertEquals(DeviceFamily.Jbd, DeviceFamily.matchName("xiaoxiang-123"))
         assertEquals(DeviceFamily.Jikong, DeviceFamily.matchName("JK-BMS-A"))
