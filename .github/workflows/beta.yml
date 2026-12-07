@@ -146,10 +146,10 @@ jobs:
   ipa:
     name: 构建 ipa
     needs: version
-    # macos-26：随附 Xcode 26（iOS 26 SDK）。Compose Multiplatform 1.11.1 的 CMPLayoutRegion.o
-    # 引用 UIKit 的 UIViewLayoutRegion（iOS 26 才有的类），在 Xcode 16.4 / iOS 18 SDK 上链接会报
-    # "Undefined symbols: _OBJC_CLASS_$_UIViewLayoutRegion"。macos-15 最高只有 Xcode 16，必须用 26。
-    runs-on: macos-26
+    # 保留 Xcode 26 / iOS 26 SDK（Compose 引用 UIViewLayoutRegion）。
+    # arm64 hosted pool 曾因容量不足两次无法分配 runner；标准 Intel 镜像仍可构建 arm64 真机包。
+    # 官方镜像：https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -165,7 +165,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Build tools info
         run: |
