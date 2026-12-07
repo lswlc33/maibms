@@ -10,7 +10,7 @@ import io.github.lswlc33.maibms.transport.DeviceFamily
  * 没有提供独立的国轩帧定义。因此暂以严格校验的 JBD DD A5/FF AA
  * 读取实现作为兼容假设，始终保留 Guoxuan 家族身份，且不发送写入命令。
  */
-class GuoxuanProtocol : ReadOnlyBoardProtocol by JbdProtocol() {
+class GuoxuanProtocol : ReadOnlyBoardProtocol by JbdProtocol(DeviceFamily.Guoxuan) {
     override val family: DeviceFamily = DeviceFamily.Guoxuan
     override val caps: DeviceCapabilities = DeviceCapabilities.Guoxuan
 }

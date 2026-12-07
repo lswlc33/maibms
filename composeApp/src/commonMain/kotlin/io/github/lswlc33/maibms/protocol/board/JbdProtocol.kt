@@ -12,9 +12,10 @@ import kotlin.math.roundToInt
  * FF AA 15 支持已有密码直接登录；旧挑战模块才使用 17/18 和真实 MAC。
  * 普通读取优先，避免历史凭据阻挡免密或系统已配对的模块。资料见 docs/16。
  */
-class JbdProtocol : ReadOnlyBoardProtocol {
-    override val family = DeviceFamily.Jbd
-    override val caps = DeviceCapabilities.Jbd
+class JbdProtocol(override val family: DeviceFamily = DeviceFamily.Jbd) : ReadOnlyBoardProtocol {
+    init { require(family == DeviceFamily.Jbd || family == DeviceFamily.Guoxuan) }
+    override val caps = DeviceCapabilities.forFamily(family)
+    private val brandName get() = if (family == DeviceFamily.Guoxuan) "国轩" else "嘉佰达"
 
     private enum class AccessState { None, DirectPassword, Probe, Challenge, Login, Verify, Ready, Failed }
     private var authAttempted = false
@@ -26,6 +27,7 @@ class JbdProtocol : ReadOnlyBoardProtocol {
     private var nextCommand = 0x03
     private var basicReceived = false
     private var cellsReceived = false
+    private var declaredCellCount: Int? = null
     private var cellsRequested = false
     private var modelRequested = false
     private var refreshRequested = false
@@ -41,7 +43,9 @@ class JbdProtocol : ReadOnlyBoardProtocol {
     override val snapshotReady: Boolean
         get() = basicReceived && cellsReceived
 
-    override val error: String? get() = lastError
+    override val error: String? get() = lastError?.let {
+        if (family == DeviceFamily.Guoxuan) it.replace("嘉佰达", "国轩") else it
+    }
 
     override fun configureAccess(password: String?, macAddress: String?) {
         val pw = password?.takeIf { it.length == 6 && it.all { c -> c.code in 0x20..0x7E } }
@@ -87,6 +91,7 @@ class JbdProtocol : ReadOnlyBoardProtocol {
         cellsRequested = false
         basicReceived = false
         cellsReceived = false
+        declaredCellCount = null
         buffered = 0
         pending = null
     }
@@ -97,6 +102,7 @@ class JbdProtocol : ReadOnlyBoardProtocol {
         nextCommand = 0x03
         basicReceived = false
         cellsReceived = false
+        declaredCellCount = null
         cellsRequested = false
         modelRequested = false
         refreshRequested = false
@@ -320,26 +326,38 @@ class JbdProtocol : ReadOnlyBoardProtocol {
 
     private fun decodeBasic(data: ByteArray): BoardReading? {
         if (data.size < 23) {
-            lastError = "嘉佰达基本信息长度不足：${data.size}"
+            lastError = "$brandName 基本信息长度不足：${data.size}"
             return null
         }
         val status = u8(data, 20)
-        val currentScale = if (status and 0x80 != 0) 0.1 else 0.01
+        val cellCount = u8(data, 21)
+        val reportedNtcCount = u8(data, 22)
+        if (cellCount !in 1..MAX_CELLS) {
+            lastError = "$brandName 串数超出范围：$cellCount（支持 1..$MAX_CELLS）"
+            return null
+        }
+        // 原生参考 APK 取 min(声明、完整温度字、8)；8 是展示上限，不是拒绝条件。
+        val temperatureCount = minOf(reportedNtcCount, MAX_TEMPERATURES, (data.size - 23) / 2)
+        // 多圆屏参考实现只在完整标准 NTC 表后读取扩展控制字；不可把第九个温度或 MOS bit7 当成倍率。
+        val temperatureEnd = 23 + reportedNtcCount * 2
+        val extendedScale = reportedNtcCount <= 10 && data.size > temperatureEnd &&
+            u8(data, temperatureEnd) and 0x80 != 0
+        val currentScale = if (extendedScale) 0.1 else 0.01
         val totalVoltage = u16(data, 0) / 100.0
         val current = signed16(data, 2) * currentScale
         val remaining = u16(data, 4) * currentScale
         val nominal = u16(data, 6) * currentScale
         val cycles = u16(data, 8)
-        val soc = u8(data, 19).takeIf { it <= 100 }
-        val cellCount = u8(data, 21)
-        val ntcCount = u8(data, 22)
-        if (cellCount !in 1..32 || ntcCount > 16 || data.size < 23 + ntcCount * 2) {
-            lastError = "嘉佰达串数、温度探头数或基本信息长度不兼容"
+        val soc = u8(data, 19)
+        if (soc > 100) {
+            lastError = "$brandName 电量超出范围：$soc"
             return null
         }
-        val temperatures = (0 until ntcCount).mapNotNull { index ->
+        val temperatures = (0 until temperatureCount).mapNotNull { index ->
             val raw = u16(data, 23 + index * 2)
-            if (raw == 0 || raw == 0xFFFF) null else "T${index + 1}" to (raw - 2731) / 10.0
+            val temperature = (raw - 2731) / 10.0
+            if (raw == 0 || raw == 0xFFFF || temperature !in -60.0..150.0) null
+            else "T${index + 1}" to temperature
         }
         val protection = protectionPairs(u16(data, 16))
         val balanceBits = u16(data, 12).toLong() or (u16(data, 14).toLong() shl 16)
@@ -350,6 +368,8 @@ class JbdProtocol : ReadOnlyBoardProtocol {
             current < -0.01 -> "放电"
             else -> "静置"
         }
+        if (declaredCellCount != cellCount) cellsReceived = false
+        declaredCellCount = cellCount
         basicReceived = true
         accessState = AccessState.Ready
         val dateRaw = u16(data, 10)
@@ -362,13 +382,14 @@ class JbdProtocol : ReadOnlyBoardProtocol {
         val identity = linkedMapOf(
             "swVersion" to version,
             "cellCount" to cellCount.toString(),
-            "temperatureCount" to ntcCount.toString(),
+            "temperatureCount" to temperatureCount.toString(),
+            "reportedTemperatureCount" to reportedNtcCount.toString(),
         ).apply { productionDate?.let { put("productionDate", it) } }
         val settings = listOfNotNull(
             productionDate?.let { setting("jbd.productionDate", "生产日期", it) },
             setting("jbd.firmware", "固件版本", version),
             setting("jbd.cellCount", "电芯串数", cellCount.toString(), group = "设备信息"),
-            setting("jbd.temperatureCount", "温度探头数", ntcCount.toString(), group = "设备信息"),
+            setting("jbd.temperatureCount", "温度探头数", temperatureCount.toString(), group = "设备信息"),
             setting("jbd.nominalCapacity", "额定容量", "%.2f".fmt(nominal), "Ah", "容量信息"),
             setting("jbd.cycles", "循环次数", cycles.toString(), "次", "容量信息"),
         )
@@ -398,8 +419,14 @@ class JbdProtocol : ReadOnlyBoardProtocol {
     }
 
     private fun decodeCells(data: ByteArray): BoardReading? {
-        if (data.isEmpty() || data.size > 64 || data.size % 2 != 0) {
-            lastError = "嘉佰达单体电压长度不是偶数"
+        if (data.isEmpty() || data.size > MAX_CELLS * 2 || data.size % 2 != 0) {
+            lastError = "$brandName 单体电压长度无效"
+            return null
+        }
+        val count = declaredCellCount ?: return null
+        if (count != data.size / 2) {
+            cellsReceived = false
+            lastError = "$brandName 单体数量与基本信息声明不一致：${data.size / 2} / $count"
             return null
         }
         val cells = List(data.size / 2) { i ->
@@ -484,6 +511,8 @@ class JbdProtocol : ReadOnlyBoardProtocol {
     private fun versionText(raw: Int): String = "${raw ushr 4}.${raw and 0x0F}"
 
     private companion object {
+        const val MAX_CELLS = 64
+        const val MAX_TEMPERATURES = 8
         const val RESPONSE_TIMEOUT_MS = 3_000L
         const val MIN_REQUEST_GAP_MS = 280L
         const val INITIAL_BUFFER = 96

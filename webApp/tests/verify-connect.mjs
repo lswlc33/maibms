@@ -45,10 +45,11 @@ const hostSource = readFileSync(hostPath, 'utf8');
 const uuid = (short) => `0000${short.toLowerCase()}-0000-1000-8000-00805f9b34fb`;
 const FFE0 = uuid('ffe0'), FFE1 = uuid('ffe1'), FFE2 = uuid('ffe2');
 const FF00 = uuid('ff00'), FF01 = uuid('ff01'), FF02 = uuid('ff02');
+const GUOXUAN_SERVICE = uuid('726e'), GUOXUAN_NOTIFY = uuid('726d'), GUOXUAN_WRITE = uuid('726f');
 const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 const NUS_WRITE = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
 const NUS_NOTIFY = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-const isReadOnlyBoard = (family) => ['Jbd', 'YanYang', 'Jikong', 'Yadi', 'Mingtang'].includes(family);
+const isReadOnlyBoard = (family) => ['Jbd', 'Guoxuan', 'YanYang', 'Jikong', 'Yadi', 'Mingtang'].includes(family);
 const JK_FRAMES = JSON.parse(readFileSync(new URL('../../composeApp/src/desktopTest/resources/jikong-frames.json', import.meta.url), 'utf8')).samples.JK02_32S;
 const JK04_FRAMES = JSON.parse(readFileSync(new URL('../../composeApp/src/desktopTest/resources/jk04-frames.json', import.meta.url), 'utf8')).frames;
 function jkResponse(command, revision = 0, jk04 = false) {
@@ -152,8 +153,8 @@ function lanbaoResponse(table, revision = 0) {
   return Buffer.concat([withCrc(Buffer.concat([header, data]), 49960, true), Buffer.from([0xe5])]);
 }
 
-// JBD 03/04 are the supplied golden responses, unchanged. Only the 05 model
-// and the explicitly requested second reading below are synthetic.
+// JBD 03/04 are the supplied golden responses, unchanged. Guoxuan extends the
+// same frame grammar with 1..64S and property-discovered GATT channels.
 const JBD_GOLDEN = new Map([
   [3, Buffer.from('dd03001d0618fee101f201f4002a2c7c00000000000080640304030b8b0b8a0b84f88477', 'hex')],
   [4, Buffer.from('dd0400080d660d610d680d59fe3c77', 'hex')],
@@ -161,19 +162,53 @@ const JBD_GOLDEN = new Map([
 const JBD_READS = new Map([
   [3, 'dda50300fffd77'], [4, 'dda50400fffc77'], [5, 'dda50500fffb77'],
 ]);
-function jbdResponse(command, revision = 0) {
-  if (revision === 0 && JBD_GOLDEN.has(command)) return JBD_GOLDEN.get(command);
-  const data = command === 5 ? Buffer.from('JBD-VM-4S', 'ascii') : Buffer.from(JBD_GOLDEN.get(command).subarray(4, -3));
-  if (command === 3) {
-    data.writeUInt16BE(1600, 0); data.writeInt16BE(-250, 2); data[19] = 90;
-  } else if (command === 4) {
-    [3440, 3430, 3450, 3420].forEach((v, i) => data.writeUInt16BE(v, i * 2));
-  }
-  // A response checksum covers ONLY status + length + data, never command.
-  const body = Buffer.concat([Buffer.from([0, data.length]), data]);
+function jbdFrame(command, data, status = 0) {
+  const body = Buffer.concat([Buffer.from([status & 255, data.length]), Buffer.from(data)]);
   const checksum = (-body.reduce((sum, b) => sum + b, 0)) & 0xffff;
   return Buffer.concat([Buffer.from([0xdd, command]), body,
     Buffer.from([checksum >>> 8, checksum & 255, 0x77])]);
+}
+function corruptJbdFrame(frame, mode) {
+  if (mode === 'truncate') return frame.subarray(0, Math.max(0, frame.length - 2));
+  if (mode === 'crc') { const bad = Buffer.from(frame); bad[bad.length - 3] ^= 1; return bad; }
+  return frame;
+}
+function jbdBasicPayload(options = {}) {
+  const cells = options.cells ?? 4, ntc = options.ntc ?? 3;
+  const length = options.payloadLength ?? Math.max(23, 23 + ntc * 2);
+  const data = Buffer.alloc(length);
+  if (length < 23) return data;
+  data.writeUInt16BE(options.totalVoltageRaw ?? cells * 340, 0);
+  data.writeInt16BE(options.currentRaw ?? -250, 2);
+  data.writeUInt16BE(options.remainingRaw ?? 498, 4); data.writeUInt16BE(options.nominalRaw ?? 500, 6);
+  data.writeUInt16BE(options.cycles ?? 42, 8); data.writeUInt16BE(options.dateRaw ?? 0x0c7c, 10);
+  data.writeUInt32BE(options.balanceRaw ?? 0, 12); data.writeUInt16BE(options.protectionRaw ?? 0, 16);
+  data[18] = options.versionRaw ?? 0x10; data[19] = options.soc ?? 90;
+  data[20] = options.batteryStatus ?? 0; data[21] = cells; data[22] = ntc;
+  for (let i = 0; i < ntc && 23 + i * 2 + 1 < length; i++) data.writeUInt16BE(2981, 23 + i * 2);
+  const tail = 23 + ntc * 2;
+  if (options.controlByte != null && tail < length) data[tail] = options.controlByte & 255;
+  return data;
+}
+function jbdCellsPayload(options = {}, revision = 0) {
+  const count = options.responseCells ?? options.cells ?? 4;
+  const value = options.cellVoltage ?? (revision ? 3.41 : 3.4);
+  const values = options.cellValues ?? Array(count).fill(value);
+  const data = Buffer.alloc(count * 2);
+  values.slice(0, count).forEach((v, i) => data.writeUInt16BE(Math.round(v * 1000), i * 2));
+  return data;
+}
+function jbdResponse(command, revision = 0, options = {}) {
+  const synthetic = options.cells != null || options.ntc != null || options.payloadLength != null ||
+    options.invalidBasic || options.invalidCellsFrame || options.responseCells != null;
+  if (synthetic && command === 3) return corruptJbdFrame(jbdFrame(command, jbdBasicPayload(options), options.basicStatus ?? 0), options.invalidBasic);
+  if (synthetic && command === 4) return corruptJbdFrame(jbdFrame(command, jbdCellsPayload(options, revision), options.cellsStatus ?? 0), options.invalidCellsFrame);
+  if (revision === 0 && JBD_GOLDEN.has(command)) return JBD_GOLDEN.get(command);
+  const data = command === 5 ? Buffer.from('JBD-VM-4S', 'ascii') : Buffer.from(JBD_GOLDEN.get(command).subarray(4, -3));
+  if (command === 3) { data.writeUInt16BE(1600, 0); data.writeInt16BE(-250, 2); data[19] = 90; }
+  else if (command === 4) [3440, 3430, 3450, 3420].forEach((v, i) => data.writeUInt16BE(v, i * 2));
+  // A response checksum covers ONLY status + length + data, never command.
+  return jbdFrame(command, data);
 }
 const YANYANG_READS = new Map([[63, 4], [1, 79], [80, 80], [160, 81], [240, 20]]);
 const YANYANG_LEGACY_READS = new Map([[63, 4], [1, 47], [48, 42], [90, 22]]);
@@ -273,7 +308,7 @@ function assertBoardRead(family, bytes, legacy = false, allowLegacyProbe = false
     assert.equal(bytes[19], bytes.subarray(0, 19).reduce((sum, b) => sum + b, 0) & 255);
     return bytes[4];
   }
-  if (family === 'Jbd') {
+  if (family === 'Jbd' || family === 'Guoxuan') {
     assert.equal(bytes.length, 7, 'JBD permits only complete 03/04/05 read requests');
     assert.equal(hex(bytes), JBD_READS.get(bytes[2]), 'JBD read-only whitelist/header/checksum');
     return bytes[2];
@@ -347,6 +382,7 @@ class Clock {
 class FakeGatt {
   writes = [];
   requests = [];
+  servicesRequested = [];
   trace = [];
   violations = [];
   queued = [];
@@ -367,7 +403,7 @@ class FakeGatt {
     this.device = new Events();
     this.device.id = options.id ?? `vm-${family}`;
     this.device.name = options.name ?? { Ant: 'ANT-B2A20', LuXing: 'EM2APP-A581', LanBao: 'BlueBabe-METER',
-      Jbd: 'JBD-SP04S034', YanYang: 'YY-NiuM-TEST', Jikong: 'JK-BMS-A', Yadi: 'FDA90705',
+      Jbd: 'JBD-SP04S034', Guoxuan: 'GOTION-BMS-64S', YanYang: 'YY-NiuM-TEST', Jikong: 'JK-BMS-A', Yadi: 'FDA90705',
       Mingtang: 'custom-mingtang', Xiaoha: 'HBB8909006196SOC060' }[family];
     const characteristic = (short, properties) => {
       const c = Object.assign(new Events(), { uuid: short.length === 4 ? uuid(short) : short, properties, value: null, notifying: false });
@@ -386,15 +422,23 @@ class FakeGatt {
       c.writeValueWithoutResponse = (value) => this.write(c, value, 'without-response');
       return c;
     };
-    this.notify = characteristic(family === 'Yadi' ? NUS_NOTIFY : family === 'Mingtang' ? 'fa71' : family === 'Jbd' ? 'ff01' : 'ffe1',
+    const guoxuanFf00 = family === 'Guoxuan' && options.guoxuanFf00 === true;
+    const notifyShort = family === 'Yadi' ? NUS_NOTIFY : family === 'Mingtang' ? 'fa71'
+      : family === 'Jbd' || guoxuanFf00 ? 'ff01' : family === 'Guoxuan' ? '726d' : 'ffe1';
+    const writerShort = family === 'Yadi' ? NUS_WRITE : family === 'Mingtang' ? 'fa72'
+      : family === 'Jbd' || guoxuanFf00 ? 'ff02' : family === 'Guoxuan' ? '726f'
+        : family === 'Jikong' || options.singleFfe1 ? 'ffe1' : 'ffe2';
+    this.notify = characteristic(notifyShort,
       { notify: true, write: family === 'Ant', writeWithoutResponse: family === 'Ant', read: false, indicate: false });
-    this.writer = family === 'Ant' ? this.notify : characteristic(family === 'Yadi' ? NUS_WRITE : family === 'Mingtang' ? 'fa72'
-      : family === 'Jbd' ? 'ff02' : family === 'Jikong' || options.singleFfe1 ? 'ffe1' : 'ffe2',
-      { write: true, writeWithoutResponse: options.bothWriteModes === true, notify: false, read: false, indicate: false });
+    this.writer = family === 'Ant' ? this.notify : characteristic(writerShort,
+      { write: true, writeWithoutResponse: family === 'Guoxuan' ? options.guoxuanWriteWithoutResponse === true
+        : options.bothWriteModes === true, notify: false, read: false, indicate: false });
     const fallbackWriter = family === 'YanYang' && options.silentPrimary
       ? characteristic('ffe1', { write: true, writeWithoutResponse: false }) : null;
+    const serviceUuid = family === 'Yadi' ? NUS : family === 'Mingtang' ? uuid('fa00')
+      : family === 'Jbd' || guoxuanFf00 ? FF00 : family === 'Guoxuan' ? GUOXUAN_SERVICE : FFE0;
     this.service = {
-      uuid: family === 'Yadi' ? NUS : family === 'Mingtang' ? uuid('fa00') : family === 'Jbd' ? FF00 : FFE0,
+      uuid: serviceUuid,
       getCharacteristics: async () => {
         this.failAt('characteristics');
         this.injectDrop('characteristics');
@@ -416,6 +460,7 @@ class FakeGatt {
         this.drop();
       },
       getPrimaryService: async (wanted) => {
+        this.servicesRequested.push(wanted.toLowerCase());
         if (isReadOnlyBoard(family) && wanted.toLowerCase() !== this.service.uuid) {
           const error = new Error('fixture service absent'); error.name = 'NotFoundError'; throw error;
         }
@@ -433,8 +478,12 @@ class FakeGatt {
         this.requests.push(JSON.parse(JSON.stringify(opts)));
         this.check(() => {
           assert.ok(opts.optionalServices?.some((s) => s.toLowerCase() === FFE0), 'Chooser must authorize FFE0');
-          if (family === 'Yadi' || family === 'Mingtang') {
+          if (family === 'Yadi' || family === 'Mingtang' || family === 'Guoxuan') {
             assert.ok(opts.optionalServices.some((s) => s.toLowerCase() === this.service.uuid), 'Chooser must authorize the new service');
+          }
+          if (family === 'Guoxuan') {
+            assert.ok(opts.optionalServices.some((s) => s.toLowerCase() === GUOXUAN_SERVICE),
+              'Chooser must authorize the Guoxuan 726E service');
           }
           assert.ok(opts.acceptAllDevices === true || opts.filters?.length, 'Invalid chooser options');
         });
@@ -488,6 +537,7 @@ class FakeGatt {
         : Buffer.from(new Uint8Array(value));
       assert.ok(bytes.length > 0 && bytes.length <= 20, 'BLE write chunks must be 1..20 bytes');
       const expectedWrite = this.family === 'Yadi' ? NUS_WRITE : this.family === 'Mingtang' ? uuid('fa72')
+        : this.family === 'Guoxuan' ? this.writer.uuid
         : this.family === 'Ant' || this.family === 'Jikong' || this.options.singleFfe1 ? FFE1 : this.family === 'Jbd' ? FF02 : FFE2;
       assert.ok(c.uuid === expectedWrite || (this.options.silentPrimary && c.uuid === FFE1), 'Wrong write characteristic UUID');
       assert.ok(this.server.connected, 'Write after GATT disconnect');
@@ -522,6 +572,7 @@ class FakeGatt {
           response = this.family === 'Yadi' ? yadiResponse(command, this.boardRevision)
             : this.family === 'Mingtang' ? mingtangResponse(this.boardRevision)
             : this.family === 'Jbd' ? jbdResponse(command, this.boardRevision)
+            : this.family === 'Guoxuan' ? jbdResponse(command, this.boardRevision, this.options)
             : this.family === 'Jikong' ? jkResponse(command, this.boardRevision, this.options.jk04 === true)
             : this.options.legacy ? syntheticYanYangLegacyResponse(command, this.boardRevision, this.options.slave ?? 1)
             : syntheticYanYangResponse(command, this.boardRevision);
@@ -1033,6 +1084,127 @@ for (const family of ['Jbd', 'YanYang', 'Jikong']) {
   });
 }
 
+for (const { cells, ntc } of [{ cells: 33, ntc: 0 }, { cells: 64, ntc: 16 }]) {
+  test(`Guoxuan standard ${cells}S NTC${ntc} uses 726E property discovery`, 'Guoxuan', {
+    name: `GOTION-${cells}S`, cells, ntc, totalVoltageRaw: cells * 340,
+  }, async (h) => {
+    h.api.connect('Guoxuan');
+    await h.until(() => h.state.connected && h.state.hasData && h.state.cells.length === cells,
+      `Guoxuan ${cells}S did not complete real 03+04 polling`, 30_000);
+    assert.equal(h.state.family, 'Guoxuan');
+    assert.equal(h.state.channel, 'guoxuan');
+    assert.equal(h.state.device.totalVoltage, cells * 3.4);
+    assert.equal(h.state.caps.maxCells, 64);
+    assert.equal(h.state.caps.readOnly, true);
+    assert.equal(h.state.caps.controlCharge, false);
+    assert.equal(h.state.caps.controlDischarge, false);
+    assert.ok(h.fake.requests[0].optionalServices.some((s) => s.toLowerCase() === GUOXUAN_SERVICE),
+      'Guoxuan chooser must authorize 726E');
+    assert.equal(h.fake.servicesRequested[0], GUOXUAN_SERVICE);
+    assert.equal(h.fake.notify.uuid, GUOXUAN_NOTIFY);
+    assert.equal(h.fake.writer.uuid, GUOXUAN_WRITE);
+    assert.equal(h.fake.notify.properties.notify, true);
+    assert.equal(h.fake.writer.properties.write, true);
+    assert.ok(h.fake.writes.some((w) => Buffer.from(w.bytes, 'hex')[2] === 3), '03 read missing');
+    assert.ok(h.fake.writes.some((w) => Buffer.from(w.bytes, 'hex')[2] === 4), '04 read missing');
+    assert.ok(h.fake.writes.every((w) => { assertBoardRead('Guoxuan', Buffer.from(w.bytes, 'hex')); return true; }));
+    const write = await h.api.writeParam(0, 4300);
+    const control = await h.api.control(6);
+    const saved = await h.api.saveAllParams();
+    assert.equal(write.ok, false); assert.equal(control.ok, false); assert.equal(saved.ok, false);
+    assert.equal(write.code, -8); assert.equal(control.code, -8);
+  });
+}
+
+test('Guoxuan FF00 fallback keeps Guoxuan identity and read-only JBD frames', 'Guoxuan', {
+  name: 'GOTION-FF00', guoxuanFf00: true, cells: 4, ntc: 0, totalVoltageRaw: 1360,
+}, async (h) => {
+  h.api.connect('Guoxuan');
+  await h.until(() => h.state.connected && h.state.hasData && h.state.cells.length === 4,
+    'Guoxuan FF00 fallback did not complete real polling', 30_000);
+  assert.equal(h.state.family, 'Guoxuan');
+  assert.equal(h.state.channel, 'jbd');
+  assert.ok(h.fake.servicesRequested.includes(GUOXUAN_SERVICE));
+  assert.ok(h.fake.servicesRequested.includes(FF00));
+  assert.equal(h.fake.notify.uuid, FF01);
+  assert.equal(h.fake.writer.uuid, FF02);
+  assert.ok(h.fake.writes.every((w) => { assertBoardRead('Guoxuan', Buffer.from(w.bytes, 'hex')); return true; }));
+  assert.equal((await h.api.writeParam(0, 4300)).code, -8);
+  assert.equal((await h.api.control(6)).code, -8);
+  assert.equal((await h.api.saveAllParams()).ok, false);
+});
+
+for (const { payloadLength, expectedTemps } of [{ payloadLength: 23, expectedTemps: 0 }, { payloadLength: 31, expectedTemps: 4 }]) {
+  test(`Guoxuan NTC255 truncates to available temperatures (${payloadLength}B payload)`, 'Guoxuan', {
+    name: `GOTION-NTC255-${payloadLength}`, cells: 4, ntc: 255, payloadLength, totalVoltageRaw: 1360,
+  }, async (h) => {
+    h.api.connect('Guoxuan');
+    await h.until(() => h.state.connected && h.state.hasData && h.state.cells.length === 4,
+      'Guoxuan NTC255 did not remain readable after APK-style temperature truncation', 30_000);
+    assert.equal(h.state.temps.length, expectedTemps);
+    assert.equal(h.state.device.totalVoltage, 13.6);
+  });
+}
+
+test('Guoxuan NTC17 truncates decoded temperatures to eight while retaining cells', 'Guoxuan', {
+  name: 'GOTION-NTC17', cells: 4, ntc: 17, totalVoltageRaw: 1360,
+}, async (h) => {
+  h.api.connect('Guoxuan');
+  await h.until(() => h.state.connected && h.state.hasData && h.state.cells.length === 4,
+    'Guoxuan NTC17 did not remain readable', 30_000);
+  assert.equal(h.state.temps.length, 8);
+  assert.equal(h.state.device.totalVoltage, 13.6);
+});
+
+test('Guoxuan applies current scale only from a complete declared NTC tail bit', 'Guoxuan', {
+  name: 'GOTION-SCALE', cells: 4, ntc: 2, payloadLength: 28, currentRaw: -25, controlByte: 0x80, totalVoltageRaw: 1360,
+}, async (h) => {
+  h.api.connect('Guoxuan');
+  await h.until(() => h.state.connected && h.state.hasData && h.state.cells.length === 4,
+    'Guoxuan NTC tail-bit scale fixture did not become readable', 30_000);
+  assert.equal(h.state.device.current, -2.5);
+  assert.equal(h.state.temps.length, 2);
+});
+
+test('Guoxuan preserves 0x0000/0xFFFF cell slots as missing', 'Guoxuan', {
+  name: 'GOTION-MISSING-CELLS', cells: 4, ntc: 0, totalVoltageRaw: 1360,
+  cellValues: [0, 65.535, 3.4, 3.41],
+}, async (h) => {
+  h.api.connect('Guoxuan');
+  await h.until(() => h.state.connected && h.state.hasData && h.state.cells.length === 4,
+    'Guoxuan missing-cell fixture did not become readable', 30_000);
+  assert.equal(h.state.cells.length, 4);
+  assert.equal(h.state.cells[0].missing, true);
+  assert.equal(h.state.cells[1].missing, true);
+  assert.equal(h.state.cells[2].missing, false);
+  assert.equal(h.state.cells[3].missing, false);
+});
+
+for (const spec of [
+  { name: 'bad 03 CRC', invalidBasic: 'crc', phase: 'basic' },
+  { name: 'truncated 03', invalidBasic: 'truncate', phase: 'basic' },
+  { name: 'bad 03 status', basicStatus: 1, phase: 'basic' },
+  { name: 'bad 04 CRC', invalidCellsFrame: 'crc', phase: 'cells' },
+  { name: 'truncated 04', invalidCellsFrame: 'truncate', phase: 'cells' },
+  { name: '04 serial-count mismatch', responseCells: 3, phase: 'cells' },
+  { name: 'bad 04 status', cellsStatus: 1, phase: 'cells' },
+]) {
+  test(`Guoxuan rejects ${spec.name} safely`, 'Guoxuan', {
+    name: 'GOTION-INVALID', cells: 4, ntc: 0, totalVoltageRaw: 1360, ...spec,
+  }, async (h) => {
+    h.api.connect('Guoxuan');
+    await h.clock.advance(8_000);
+    assert.ok(h.fake.writes.some((w) => Buffer.from(w.bytes, 'hex')[2] === 3), '03 probe missing');
+    assert.ok(h.fake.writes.every((w) => { assertBoardRead('Guoxuan', Buffer.from(w.bytes, 'hex')); return true; }));
+    if (spec.phase === 'basic') {
+      assert.equal(h.state.connected, false);
+      assert.equal(h.state.hasData, false);
+    } else {
+      assert.ok(h.fake.writes.some((w) => Buffer.from(w.bytes, 'hex')[2] === 4), '04 read missing');
+      assert.notEqual(h.state.cells.length, 4, 'Invalid 04 must not publish cells');
+    }
+  });
+}
 for (const family of ['Yadi', 'Mingtang']) {
   test(`${family} full read-only connection and polling`, family, { bothWriteModes: true }, async (h) => {
     h.api.connect(family);

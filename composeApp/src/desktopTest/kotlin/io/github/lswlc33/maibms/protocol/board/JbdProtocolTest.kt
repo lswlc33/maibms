@@ -60,8 +60,8 @@ class JbdProtocolTest {
         payload[23] = 0xFF.toByte(); payload[24] = 0xFF.toByte()
         val r = JbdProtocol().onNotification(response(3, payload), 0).single()
         // 项目统一约定：充电为正、放电为负。
-        assertEquals(10.0, r.current)
-        assertEquals(50.0, r.totalCapAh)
+        assertEquals(1.0, r.current)
+        assertEquals(5.0, r.totalCapAh)
         assertEquals(0x20001L, r.balanceBits)
         assertEquals(listOf(22.3, 21.7), r.temps!!.map { it.second })
         assertEquals("充电", r.battState)

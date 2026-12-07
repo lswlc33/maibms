@@ -248,7 +248,7 @@ class WebBleTransport : BmsTransport {
         // Android 是"先扫全部、再按 DeviceFamily.isTarget 判定"，这里照做：
         // 选择器里给出全部设备，家族判定交给 matchName（不区分大小写，规则只有一处）。
         // [all] 参数保留：历史调用点用它表达"更宽的范围"，现在两者等价。
-        return JSON.parse("""{"acceptAllDevices":true,"optionalServices":["$SERVICE","${uuidOf("FF00")}","${uuidOf("FEE9")}","${uuidOf("FA00")}","${uuidOf(BleChannel.Yadi.serviceUuid)}"]}""")
+        return JSON.parse("""{"acceptAllDevices":true,"optionalServices":["$SERVICE","${uuidOf("726E")}","${uuidOf("FF00")}","${uuidOf("FEE9")}","${uuidOf("FA00")}","${uuidOf(BleChannel.Yadi.serviceUuid)}"]}""")
     }
 
     override fun stopScan() {

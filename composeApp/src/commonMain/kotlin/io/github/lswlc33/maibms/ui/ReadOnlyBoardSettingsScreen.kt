@@ -157,7 +157,7 @@ fun ReadOnlyBoardSettingsScreen(
                 }
             }
             CouiText(
-                if (family == DeviceFamily.Jbd)
+                if (family == DeviceFamily.Jbd || family == DeviceFamily.Guoxuan)
                     "保护阈值需进入工厂模式，本应用不读取这部分。只读接入不修改参数、MOS 或设备密码。"
                 else "仅显示设备实际返回的参数，不发送控制、校准或保存命令。",
                 fontSize = COUITheme.textStyles.caption.fontSize, color = COUITheme.colorScheme.labelSecondary,

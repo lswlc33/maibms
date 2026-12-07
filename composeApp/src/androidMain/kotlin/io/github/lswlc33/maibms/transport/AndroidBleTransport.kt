@@ -790,7 +790,7 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
             // 帧级转储：开关关着时只拼「← 245B」——这里在 BLE 回调线程上，
             // 一帧 245 字节的十六进制是 245 次字符串分配，会推迟后面的 tryEmit
             LOG.frame("BLE", "←", data.size) {
-                if (targetFamily == DeviceFamily.Jbd || targetFamily == DeviceFamily.Jikong) "[含访问凭据的设备通知已隐藏]" else hex(data)
+                if (targetFamily == DeviceFamily.Jbd || targetFamily == DeviceFamily.Guoxuan || targetFamily == DeviceFamily.Jikong) "[含访问凭据的设备通知已隐藏]" else hex(data)
             }
             noteProbeResponse(data)
             if (!_incoming.tryEmit(data.copyOf())) noteDropped()
@@ -801,7 +801,7 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
         ): Unit = withLock(attemptLock) {
             if (g !== gatt || c !== notifyChar || attempts.current == null) return@withLock
             LOG.frame("BLE", "←", value.size) {
-                if (targetFamily == DeviceFamily.Jbd || targetFamily == DeviceFamily.Jikong) "[含访问凭据的设备通知已隐藏]" else hex(value)
+                if (targetFamily == DeviceFamily.Jbd || targetFamily == DeviceFamily.Guoxuan || targetFamily == DeviceFamily.Jikong) "[含访问凭据的设备通知已隐藏]" else hex(value)
             }
             noteProbeResponse(value)
             if (!_incoming.tryEmit(value.copyOf())) noteDropped()

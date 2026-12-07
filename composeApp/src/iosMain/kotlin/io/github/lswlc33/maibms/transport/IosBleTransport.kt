@@ -533,7 +533,7 @@ class IosBleTransport : BmsTransport {
             val data = didUpdateValueForCharacteristic.value ?: return@withLock
             val bytes = data.toByteArray()
             BmsLog.frame("BLE", "←", bytes.size) {
-                if (targetFamily == DeviceFamily.Jbd || targetFamily == DeviceFamily.Jikong) "[含访问凭据的设备通知已隐藏]" else hex(bytes)
+                if (targetFamily == DeviceFamily.Jbd || targetFamily == DeviceFamily.Guoxuan || targetFamily == DeviceFamily.Jikong) "[含访问凭据的设备通知已隐藏]" else hex(bytes)
             }
             noteProbeResponse(bytes)
             _incoming.tryEmit(bytes)
