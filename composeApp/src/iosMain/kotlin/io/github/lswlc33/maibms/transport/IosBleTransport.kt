@@ -440,15 +440,20 @@ class IosBleTransport : BmsTransport {
             // 候选通道：先按官方规则判定这块硬件有没有备用通道（暴露**可写**的 FFF5），
             // 再按实际特征与属性过滤（写特征要可写、通知特征要能 notify/indicate）——与 Android 同款规则
             val found: List<Candidate> = if (targetFamily.isMeter) {
-                // 电量计：FFE0 下就一对 写 FFE2 / 通知 FFE1（三家实测都提供这对特征）；
-                // 找不到就退到「第一个可写 / 第一个可通知」（与 Android 一致）
-                val wc = chars.firstOrNull { shortId(it) == BleChannel.Meter.writeUuid }
-                    ?: chars.firstOrNull { isWritable(it) }
-                val nc = chars.firstOrNull { shortId(it) == BleChannel.Meter.notifyUuid }
-                    ?: chars.firstOrNull { isNotifiable(it) }
-                if (wc != null && nc != null && isWritable(wc) && isNotifiable(nc)) {
-                    listOf(Candidate(BleChannel.Meter, wc, nc))
-                } else emptyList()
+                // 电量计：优先 FFE2写/FFE1收，其次合并串口 FFE1收发，最后退到「第一个可写/第一个可通知」（与 Android 一致）
+                val out = mutableListOf<Candidate>()
+                fun addIfValid(ch: BleChannel, wc: CBCharacteristic?, nc: CBCharacteristic?) {
+                    if (wc != null && nc != null && isWritable(wc) && isNotifiable(nc) &&
+                        out.none { it.write === wc && it.notify === nc }) {
+                        out += Candidate(ch, wc, nc)
+                    }
+                }
+                addIfValid(BleChannel.Meter, chars.firstOrNull { shortId(it) == BleChannel.Meter.writeUuid },
+                    chars.firstOrNull { shortId(it) == BleChannel.Meter.notifyUuid })
+                addIfValid(BleChannel.MeterFfe1, chars.firstOrNull { shortId(it) == BleChannel.MeterFfe1.writeUuid },
+                    chars.firstOrNull { shortId(it) == BleChannel.MeterFfe1.notifyUuid })
+                addIfValid(BleChannel.Meter, chars.firstOrNull { isWritable(it) }, chars.firstOrNull { isNotifiable(it) })
+                out
             } else {
                 val hasWritableFff5 = chars.any { shortId(it) == "FFF5" && isWritable(it) }
                 bleChannelCandidates(hasWritableFff5).mapNotNull { ch ->

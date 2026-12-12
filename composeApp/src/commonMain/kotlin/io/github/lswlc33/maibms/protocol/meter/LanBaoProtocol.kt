@@ -75,14 +75,15 @@ class LanBaoProtocol(secret: String? = null) : MeterProtocol {
     }
 
     override fun setSecret(secret: String?) {
-        val s = secret?.trim()?.replace(" ", "")
+        val s = secret?.trim()?.replace(" ", "")?.replace(":", "")?.replace("-", "")
         when {
             s == null -> Unit
+            s.isEmpty() -> match = byteArrayOf(6, 6, 6, 6, 6, 6)
             // 12 位十六进制 = 6 字节（官方"固定匹配码"就是这种形态，如 18 21 A3 3B 45 56）
-            s != null && s.length == 12 && s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } ->
+            s.length == 12 && s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } ->
                 match = ByteArray(6) { i -> s.substring(2 * i, 2 * i + 2).toInt(16).toByte() }
             // 6 位数字 = 逐位字节（官方默认 06 06 06 06 06 06）
-            s != null && s.length == 6 && s.all { it.isDigit() } ->
+            s.length == 6 && s.all { it.isDigit() } ->
                 match = ByteArray(6) { i -> s[i].digitToInt().toByte() }
         }
         rebuildFrames()

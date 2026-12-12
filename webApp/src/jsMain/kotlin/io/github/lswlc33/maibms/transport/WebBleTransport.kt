@@ -502,11 +502,17 @@ class WebBleTransport : BmsTransport {
         logI("特征列表：" + all.joinToString { "${it.uuid.substring(4, 8).uppercase()}(${propText(it)})" })
 
         if (a.family.isMeter) {
-            val w = find(BleChannel.Meter.writeUuid) ?: all.firstOrNull { writable(it) }
-            val n = find(BleChannel.Meter.notifyUuid) ?: all.firstOrNull { notifiable(it) }
-            return if (w != null && n != null && writable(w) && notifiable(n)) {
-                listOf(Candidate(BleChannel.Meter, w, n))
-            } else emptyList()
+            val out = mutableListOf<Candidate>()
+            fun addIfValid(ch: BleChannel, w: WebBluetoothGattCharacteristic?, n: WebBluetoothGattCharacteristic?) {
+                if (w != null && n != null && writable(w) && notifiable(n) &&
+                    out.none { it.write.uuid.equals(w.uuid, ignoreCase = true) && it.notify.uuid.equals(n.uuid, ignoreCase = true) }) {
+                    out += Candidate(ch, w, n)
+                }
+            }
+            addIfValid(BleChannel.Meter, find(BleChannel.Meter.writeUuid), find(BleChannel.Meter.notifyUuid))
+            addIfValid(BleChannel.MeterFfe1, find(BleChannel.MeterFfe1.writeUuid), find(BleChannel.MeterFfe1.notifyUuid))
+            addIfValid(BleChannel.Meter, all.firstOrNull { writable(it) }, all.firstOrNull { notifiable(it) })
+            return out
         }
 
         val hasWritableFff5 = writable(find("fff5"))
@@ -710,7 +716,7 @@ class WebBleTransport : BmsTransport {
     private suspend fun writeChunks(wc: WebBluetoothGattCharacteristic, frame: ByteArray, a: LinkAttempt) = writeMutex.withLock {
         checkAttempt(a)
         if (a.family.isReadOnlyBoard) require(isSafeBoardRead(a.family, frame)) { "只读板型拒绝修改命令" }
-        val useResponse = propBool(wc, "write") && (a.family in listOf(DeviceFamily.YanYang, DeviceFamily.Mingtang) || !propBool(wc, "writeWithoutResponse"))
+        val useResponse = propBool(wc, "write") && (a.family in listOf(DeviceFamily.YanYang, DeviceFamily.Mingtang, DeviceFamily.LanBao) || !propBool(wc, "writeWithoutResponse"))
         var offset = 0
         while (offset < frame.size) {
             checkAttempt(a)

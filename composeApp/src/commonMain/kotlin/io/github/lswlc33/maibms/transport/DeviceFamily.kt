@@ -38,7 +38,7 @@ enum class DeviceFamily(
     Zhiba("智霸锂电", DeviceKind.Board, listOf("智霸锂电", "智霸")),
     Shanchong("闪充智行", DeviceKind.Board, listOf("闪充智行")),
     Xiaoha("小哈锂电", DeviceKind.Board, listOf("小哈锂电", "小哈智电")),
-    LanBao("蓝宝电量计", DeviceKind.Meter, listOf("BLUEBABE", "BLUE", "LB")),
+    LanBao("蓝宝电量计", DeviceKind.Meter, listOf("BLUEBABE", "BLUE", "LB", "蓝宝")),
     LuXing("陆行电量计", DeviceKind.Meter, listOf("EM2APP")),
     Unknown("未知设备", DeviceKind.Board, emptyList());
 
@@ -98,6 +98,7 @@ enum class DeviceFamily(
             if (n.startsWith("BT") && n.drop(2).isNotEmpty() && n.drop(2).all { it.isDigit() }) return YanYang
             if (n.startsWith("XIAOXIANG") || n.startsWith("DP04S") || n.startsWith("GJ-") ||
                 jbdApName.matches(n)) return Jbd
+            if (n.startsWith("BLUETOOTH")) return null
             return byPrefix.firstOrNull { n.startsWith(it.first) }?.second
         }
 

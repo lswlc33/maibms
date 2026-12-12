@@ -18,6 +18,8 @@ class DeviceFamilyTest {
         assertEquals(DeviceFamily.LanBao, DeviceFamily.matchName("BlueBabe-1234"))
         assertEquals(DeviceFamily.LanBao, DeviceFamily.matchName("blue-abc"))
         assertEquals(DeviceFamily.LanBao, DeviceFamily.matchName("LB123"))
+        assertEquals(DeviceFamily.LanBao, DeviceFamily.matchName("蓝宝电量计"))
+        assertNull(DeviceFamily.matchName("Bluetooth Speaker"))
         assertEquals(DeviceFamily.LuXing, DeviceFamily.matchName("EM2APP-0001"))
         assertEquals(DeviceFamily.YanYang, DeviceFamily.matchName("YY-NiuM-73A3"))
         assertEquals(DeviceFamily.YanYang, DeviceFamily.matchName("BT37"))

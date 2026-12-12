@@ -215,15 +215,22 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
      * 再按实际特征与属性过滤（写特征要可写、通知特征要能 notify/indicate）。
      */
     private fun buildCandidates(service: BluetoothGattService): List<Candidate> {
-        // 电量计（中继器）：FFE0 下就一对 写 FFE2 / 通知 FFE1；找不到就回退到“第一个可写 / 第一个可通知”
+        // 电量计（中继器）：优先 FFE2写/FFE1收，其次合并串口 FFE1收发，最后回退到“第一个可写/第一个可通知”
         if (targetFamily.isMeter) {
-            val w = service.getCharacteristic(uuidOf(BleChannel.Meter.writeUuid))
-                ?: service.characteristics.firstOrNull { isWritable(it) }
-            val n = service.getCharacteristic(uuidOf(BleChannel.Meter.notifyUuid))
-                ?: service.characteristics.firstOrNull { isNotifiable(it) }
-            return if (w != null && n != null && isWritable(w) && isNotifiable(n)) {
-                listOf(Candidate(BleChannel.Meter, w, n))
-            } else emptyList()
+            val out = mutableListOf<Candidate>()
+            fun addIfValid(ch: BleChannel, w: BluetoothGattCharacteristic?, n: BluetoothGattCharacteristic?) {
+                if (w != null && n != null && isWritable(w) && isNotifiable(n) &&
+                    out.none { it.write === w && it.notify === n }) {
+                    out += Candidate(ch, w, n)
+                }
+            }
+            addIfValid(BleChannel.Meter, service.getCharacteristic(uuidOf(BleChannel.Meter.writeUuid)),
+                service.getCharacteristic(uuidOf(BleChannel.Meter.notifyUuid)))
+            addIfValid(BleChannel.MeterFfe1, service.getCharacteristic(uuidOf(BleChannel.MeterFfe1.writeUuid)),
+                service.getCharacteristic(uuidOf(BleChannel.MeterFfe1.notifyUuid)))
+            addIfValid(BleChannel.Meter, service.characteristics.firstOrNull { isWritable(it) },
+                service.characteristics.firstOrNull { isNotifiable(it) })
+            return out
         }
         val hasWritableFff5 = isWritable(service.getCharacteristic(UUID_FFF5))
         return bleChannelCandidates(hasWritableFff5).mapNotNull { ch ->
@@ -323,12 +330,12 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
             @Suppress("DEPRECATION")
             runCatching { g.writeDescriptor(desc) }.getOrDefault(false)
         }
-        if (targetFamily.isReadOnlyBoard) {
+        if (targetFamily.isReadOnlyBoard || targetFamily.isMeter) {
             if (!queued) {
                 failBoardSubscription(g, owner, c, "CCCD 写入请求被拒绝")
                 return@withLock
             }
-            // 新板上行最多 11B，不需要 MTU 协商；先等订阅完成，避免 GATT 并发占用。
+            // 只读板（<=11B）与电量计（蓝宝 19B / 陆行 8B）均在默认 ATT 20B 内，跳过 requestMtu(512) 避免与 CCCD 并发冲突及低端模组断连。
             scope.launch {
                 delay(BOARD_SUBSCRIBE_TIMEOUT_MS)
                 withLock(attemptLock) {
@@ -756,11 +763,11 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
             if (g !== gatt || d.uuid != CCCD || d.characteristic !== notifyChar) return@withLock
             val owner = attempts.current ?: return@withLock
             val c = candidates.getOrNull(candidateIndex) ?: return@withLock
-            if (targetFamily.isReadOnlyBoard) {
+            if (targetFamily.isReadOnlyBoard || targetFamily.isMeter) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     failBoardSubscription(g, owner, c, statusText(status))
                 } else if (attempts.confirmSubscription(owner, c)) {
-                    logD("CCCD 写入成功，新板通知订阅已确认")
+                    logD("CCCD 写入成功，${targetFamily.label}通知订阅已确认")
                     afterSubscribed(g, c)
                 }
                 return@withLock
@@ -843,9 +850,10 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
         if (targetFamily.isReadOnlyBoard) require(isSafeBoardRead(targetFamily, frame)) { "只读板型拒绝修改命令" }
         val withResponse = wc.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0
         val withoutResponse = wc.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
-        val writeType = if (withoutResponse && !(targetFamily in listOf(DeviceFamily.YanYang, DeviceFamily.Mingtang) && withResponse))
+        var writeType = if (withoutResponse && !(targetFamily in listOf(DeviceFamily.YanYang, DeviceFamily.Mingtang, DeviceFamily.LanBao) && withResponse))
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        val chunk = if (targetFamily.isReadOnlyBoard) 20
+        // 蓝宝请求帧 19B / 陆行 8B：固定 20B 单包发送，避免 mtu=20/23 时 mtu-10 把 19B 帧劈成两半导致丢帧。
+        val chunk = if (targetFamily.isReadOnlyBoard || targetFamily.isMeter) 20
             else minOf(mtu - 10, MAX_CHUNK).coerceAtLeast(10)
         var offset = 0
         var retried = false
@@ -854,7 +862,7 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
             val len = minOf(chunk, frame.size - offset)
             val piece = frame.copyOfRange(offset, offset + len)
             // 写入可能被栈拒绝（返回 false）或在权限被回收时抛 SecurityException：
-            // 前者重试一次，后者按失败处理，不能让一帧丢掉后没人知道。
+            // 前者重试一次（双写模式时翻转写类型），后者按失败处理。
             val response = if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
                 CompletableDeferred<Boolean>().also { pendingGattWrite = it } else null
             val accepted = runCatching {
@@ -883,7 +891,13 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
             if (!queued) {
                 if (!retried) {
                     retried = true
-                    logW("写入分片被蓝牙栈拒绝（${offset}/${frame.size}），重试一次")
+                    if (withResponse && withoutResponse) {
+                        writeType = if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        logW("写入分片失败（${offset}/${frame.size}），切换写入模式重试一次")
+                    } else {
+                        logW("写入分片被蓝牙栈拒绝（${offset}/${frame.size}），重试一次")
+                    }
                     delay(WRITE_GAP_MS)
                     continue
                 }

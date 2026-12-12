@@ -68,6 +68,9 @@ enum class BleChannel(
     Meter(
         "meter", "电量计通道", "ffe2发-ffe1收", "FFE2", "FFE1",
     ),
+    MeterFfe1(
+        "meter-ffe1", "电量计串口通道", "ffe1收发", "FFE1", "FFE1",
+    ),
     YanYang("yanyang", "彦阳通道", "ffe2发-ffe1收", "FFE2", "FFE1"),
     YanYangFfe1("yanyang-ffe1", "彦阳串口模块", "ffe1收发", "FFE1", "FFE1"),
     YanYangFee9(
