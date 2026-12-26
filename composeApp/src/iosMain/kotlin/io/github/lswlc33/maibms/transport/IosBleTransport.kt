@@ -168,17 +168,23 @@ class IosBleTransport : BmsTransport {
     private val pendingBoardServices = mutableSetOf<String>()
 
     /** 新板按服务 UUID 与特征 UUID 配对，不回退到 ANT 通道。 */
-    private fun buildBoardCandidates(services: List<CBService>): List<Candidate> =
-        boardBleChannels(targetFamily).flatMap { channel ->
-            services.filter { sameBleUuid(it.UUID.UUIDString, channel.serviceUuid) }.flatMap { service ->
+    private fun buildBoardCandidates(services: List<CBService>): List<Candidate> {
+        val out = mutableListOf<Candidate>()
+        boardBleChannels(targetFamily).forEach { channel ->
+            services.filter { sameBleUuid(it.UUID.UUIDString, channel.serviceUuid) }.forEach { service ->
                 val chars = service.characteristics.orEmpty().mapNotNull { it as? CBCharacteristic }
                 val writes = chars.filter { isWritable(it) &&
                     (channel.discoverByProperties || sameBleUuid(it.UUID.UUIDString, channel.writeUuid)) }
                 val notifications = chars.filter { isNotifiable(it) &&
                     (channel.discoverByProperties || sameBleUuid(it.UUID.UUIDString, channel.notifyUuid)) }
-                writes.flatMap { write -> notifications.map { notify -> Candidate(channel, write, notify) } }.take(4)
+                val pairs = writes.flatMap { write -> notifications.map { notify -> write to notify } }
+                pairs.filterNot { (write, notify) -> out.any { it.write === write && it.notify === notify } }
+                    .take(4)
+                    .forEach { (write, notify) -> out += Candidate(channel, write, notify) }
             }
         }
+        return out
+    }
 
     private fun isBoardService(service: CBService): Boolean =
         boardBleChannels(targetFamily).any { sameBleUuid(service.UUID.UUIDString, it.serviceUuid) }
@@ -220,6 +226,8 @@ class IosBleTransport : BmsTransport {
     @Volatile private var writeChar: CBCharacteristic? = null
     @Volatile private var notifyChar: CBCharacteristic? = null
     @Volatile private var pendingGattWrite: CompletableDeferred<Boolean>? = null
+    private var notifyRequestedCandidate: Candidate? = null
+    private var notifyRequestedAtMs: Long? = null
 
     /** 单次写上限（字节），由 maximumWriteValueLengthForType 更新 */
     @Volatile private var maxWriteLen: Int = 20
@@ -405,6 +413,11 @@ class IosBleTransport : BmsTransport {
             val owner = attempts.current ?: return@withLock
             if (targetFamily.isReadOnlyBoard) {
                 if (!isBoardService(didDiscoverCharacteristicsForService)) return@withLock
+                if (error != null) {
+                    logE("发现 ${targetFamily.label} 特征失败：${error.domain} code=${error.code} ${error.localizedDescription}")
+                    owner.ready.complete(false)
+                    return@withLock
+                }
                 pendingBoardServices.remove(bleUuid(didDiscoverCharacteristicsForService.UUID.UUIDString))
                 if (pendingBoardServices.isNotEmpty()) return@withLock
                 val found = buildBoardCandidates(peripheral.services.orEmpty().mapNotNull { it as? CBService })
@@ -491,11 +504,27 @@ class IosBleTransport : BmsTransport {
             val owner = attempts.current ?: return@withLock
             if (targetFamily.isReadOnlyBoard) {
                 if (owner.ready.isCompleted) return@withLock
+                val callbackDelayMs = if (notifyRequestedCandidate === c) {
+                    notifyRequestedAtMs?.let { epochMillisNow() - it }
+                } else null
                 if (error != null || !didUpdateNotificationStateForCharacteristic.isNotifying) {
-                    logE("新板通知订阅未成功，换下一个候选通道")
-                    candidateIndex++
-                    probeNext(peripheral)
+                    val detail = error?.let { "${it.domain} code=${it.code} ${it.localizedDescription}" }
+                        ?: "iOS 未报告错误"
+                    logE("新板通知订阅未成功（${c.channel.id} ${shortUuid(c.notify.UUID.UUIDString)}，写属性=${propText(c.write.properties)}，通知属性=${propText(c.notify.properties)}，isNotifying=${didUpdateNotificationStateForCharacteristic.isNotifying}，回调耗时=${callbackDelayMs ?: -1}ms：$detail）")
+                    val canProbeUnsolicited = targetFamily == DeviceFamily.YanYang &&
+                        !didUpdateNotificationStateForCharacteristic.isNotifying &&
+                        (error == null || (error.domain == "CBATTErrorDomain" && error.code == 10L))
+                    if (canProbeUnsolicited && attempts.confirmSubscription(owner, c)) {
+                        logW("彦阳未提供可写的 CCCD，继续按设备主动通知探测当前通道")
+                        _connectHint.value = "彦阳通知订阅未落地，尝试设备主动通知…"
+                        afterSubscribed(peripheral, c, attemptGen)
+                    } else {
+                        _connectHint.value = "${targetFamily.label}通知订阅失败：$detail"
+                        candidateIndex++
+                        probeNext(peripheral)
+                    }
                 } else if (attempts.confirmSubscription(owner, c)) {
+                    logI("新板通知订阅成功（${c.channel.id} ${shortUuid(c.notify.UUID.UUIDString)}，通知属性=${propText(c.notify.properties)}，回调耗时=${callbackDelayMs ?: -1}ms）")
                     afterSubscribed(peripheral, c, attemptGen)
                 }
                 return@withLock
@@ -565,9 +594,11 @@ class IosBleTransport : BmsTransport {
             writeChar = c.write
             notifyChar = c.notify
             probeStarted = false
-            logI("通道探测 ${candidateIndex + 1}/${candidates.size}：${c.channel.id}（写 ${shortUuid(c.write.UUID.UUIDString)} / 通知 ${shortUuid(c.notify.UUID.UUIDString)}）")
+            logI("通道探测 ${candidateIndex + 1}/${candidates.size}：${c.channel.id}（写 ${shortUuid(c.write.UUID.UUIDString)} ${propText(c.write.properties)} / 通知 ${shortUuid(c.notify.UUID.UUIDString)} ${propText(c.notify.properties)}）")
             _connectHint.value = "通道探测：${c.channel.label}…"
             // 先订阅通知（docs 硬性顺序）
+            notifyRequestedCandidate = c
+            notifyRequestedAtMs = epochMillisNow()
             p.setNotifyValue(true, forCharacteristic = c.notify)
             val gen = attemptGen
             if (targetFamily.isReadOnlyBoard) {
@@ -577,6 +608,12 @@ class IosBleTransport : BmsTransport {
                         if (!acceptsEpoch() || gen != attemptGen || !accepts(p) ||
                             !attempts.acceptsCandidate(owner, c) || owner.ready.isCompleted ||
                             attempts.subscriptionConfirmed(owner, c)) return@launch
+                        if (targetFamily == DeviceFamily.YanYang && attempts.confirmSubscription(owner, c)) {
+                            logW("彦阳通知订阅未回调，继续按设备主动通知探测当前通道")
+                            _connectHint.value = "彦阳通知订阅未回调，尝试设备主动通知…"
+                            afterSubscribed(p, c, gen)
+                            return@withLock
+                        }
                         logW("${c.channel.label}通知订阅确认超时，换下一个候选")
                         runCatching { p.setNotifyValue(false, forCharacteristic = c.notify) }
                         candidateIndex++

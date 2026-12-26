@@ -304,12 +304,21 @@ class AndroidBleTransport(private val context: Context) : BmsTransport {
         logI("通道探测 ${candidateIndex + 1}/${candidates.size}：${c.channel.id}（写 ${shortUuid(c.write.uuid)} / 通知 ${shortUuid(c.notify.uuid)}）")
         _connectHint.value = "通道探测：${c.channel.label}…"
         val localSubscribed = runCatching { g.setCharacteristicNotification(c.notify, true) }.getOrDefault(false)
-        if (targetFamily.isReadOnlyBoard && !localSubscribed) {
+        if (targetFamily.isReadOnlyBoard && !localSubscribed && targetFamily != DeviceFamily.YanYang) {
             failBoardSubscription(g, owner, c, "蓝牙栈拒绝启用通知")
             return@withLock
         }
+        if (targetFamily.isReadOnlyBoard && !localSubscribed) {
+            logW("彦阳本地通知开关未落地，继续验证设备主动通知")
+        }
         val desc = c.notify.getDescriptor(CCCD)
         if (desc == null) {
+            if (targetFamily == DeviceFamily.YanYang) {
+                logW("彦阳未提供 CCCD，按设备主动通知继续探测当前通道")
+                attempts.confirmSubscription(owner, c)
+                startBoardProbe(g, owner, c)
+                return@withLock
+            }
             if (targetFamily.isReadOnlyBoard) {
                 failBoardSubscription(g, owner, c, "缺少 CCCD 描述符")
                 return@withLock
